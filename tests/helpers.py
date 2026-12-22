@@ -45,7 +45,6 @@ def load_evaluation(tmp):
         prompt=(tmp / "prompt.txt").read_bytes(),
         config=(tmp / "config.json").read_bytes(),
         code=describe(repo / "tool"),
-        kinds={"hit@1": "proportion", "mrr": "mean"},
         results=(tmp / "results.jsonl").read_bytes(),
         environment={"python": "3.12.0"},
         started_on="2026-01-01T00:00:00Z",

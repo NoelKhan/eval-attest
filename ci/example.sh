@@ -10,7 +10,7 @@ if [ -n "$LRA" ]; then
   args+=(--dataset "corpus=$LRA/examples/corpus/greenhouse" --dataset "cases=$LRA/examples/eval/greenhouse.jsonl")
 else
   want="dataset, code, commit"
-  echo "local-repo-assistant not found: the example's dataset is not checked"
+  echo "PARTIAL: local-repo-assistant not found, so the example's dataset is not checked"
 fi
 "$PY" -m eval_attest verify "$EX/attestation.json" --key "$EX/signer.pub" "${args[@]}" | tee "$OUT/example.txt" || exit 1
 # The code is left out on purpose: it names the commit that was evaluated, not today's.

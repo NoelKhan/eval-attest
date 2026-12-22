@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import __version__, bundle, card, keys
-from .verify import FAIL, SKIP, Check, Evidence, verify
+from . import __version__, bundle, canonical, card, keys
+from .verify import CLAIM, FAIL, SKIP, Check, Evidence, contradictions, verify
 
 
 class UsageError(ValueError):
@@ -21,11 +21,11 @@ class UsageError(ValueError):
 
 def _json(path: Path) -> Any:
     try:
-        return json.loads(path.read_bytes())
+        return canonical.loads(path.read_bytes())
     except OSError as e:
         raise UsageError(f"can't read {path}: {e.strerror}") from None
-    except ValueError:
-        raise UsageError(f"{path} is not JSON") from None
+    except ValueError as e:
+        raise UsageError(f"{path} is not valid JSON: {str(e)[:80]}") from None
 
 
 def _parts(values: list[str] | None) -> dict[str, Path] | None:
@@ -40,10 +40,15 @@ def _parts(values: list[str] | None) -> dict[str, Path] | None:
     return parts
 
 
+def _plain(text: str) -> str:
+    """Details can hold text from an unsigned file: no escape codes or extra lines on the terminal."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+
+
 def _print_checks(checks: list[Check]) -> None:
-    label = {"pass": "ok", "fail": "FAIL", "skip": "--"}
+    label = {"pass": "ok", "fail": "FAIL", "skip": "--", "claim": "says"}
     for c in checks:
-        print(f"{label[c.status]:<5} {c.name:<10} {c.detail}")
+        print(f"{label[c.status]:<5} {c.name:<10} {_plain(c.detail)}")
 
 
 def cmd_keygen(args: argparse.Namespace) -> int:
@@ -82,7 +87,7 @@ def cmd_sign(args: argparse.Namespace) -> int:
 
 def cmd_card(args: argparse.Namespace) -> int:
     envelope, public = _json(args.attestation), keys.load_public(args.key)
-    failures = [c for c in verify(envelope, public, Evidence()) if c.status == FAIL]
+    failures = contradictions(verify(envelope, public, Evidence()))
     if failures:
         _print_checks(failures)
         return 1
@@ -108,12 +113,16 @@ def cmd_verify(args: argparse.Namespace) -> int:
     checks = verify(_json(args.attestation), keys.load_public(args.key), evidence)
     failures = [c.name for c in checks if c.status == FAIL]
     skipped = [c.name for c in checks if c.status == SKIP]
+    claims = [c.name for c in checks if c.status == CLAIM]
     good = not failures and not (args.strict and skipped)
     if args.json:
         rows = [vars(c) for c in checks]
-        print(json.dumps({"verified": good, "failed": failures, "notChecked": skipped, "checks": rows}, indent=2))
+        report = {"verified": good, "failed": failures, "notChecked": skipped, "signersWord": claims, "checks": rows}
+        print(json.dumps(report, indent=2))
         return 0 if good else 1
     _print_checks(checks)
+    if claims:
+        print(f"the signer's word only: {', '.join(claims)}")
     if skipped:
         print(f"not checked: {', '.join(skipped)}")
     if failures:
@@ -178,5 +187,5 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except (ValueError, OSError) as e:
-        print(f"eval-attest: {e}", file=sys.stderr)
+        print(f"eval-attest: {_plain(str(e))}", file=sys.stderr)
         return 2

@@ -12,6 +12,12 @@ from eval_attest.statement import SELF_ASSERTED, StatementError, parse_results
 from eval_attest.verify import Evidence, verify
 
 
+def honest_card(ev):
+    path = ev.tmp / "honest-card.md"
+    path.write_text(render(ev.statement, keys.key_id(ev.public)))
+    return path
+
+
 def evidence(ev, **changes):
     full = {
         "dataset": {"data": ev.data},
@@ -20,6 +26,7 @@ def evidence(ev, **changes):
         "prompt": ev.tmp / "prompt.txt",
         "model_sha256": "ab" * 32,
         "code": ev.tool,
+        "card": honest_card(ev),
     }
     return Evidence(**{**full, **changes})
 
@@ -79,6 +86,7 @@ def test_everything_passes_with_full_evidence(ev):
         "model",
         "code",
         "commit",
+        "card",
     ]
 
 
@@ -86,7 +94,9 @@ def test_missing_evidence_is_reported_as_not_checked_never_as_passed(ev):
     checks = verify(ev.envelope, ev.public, Evidence())
     by = {c.name: c.status for c in checks}
     assert [n for n, s in by.items() if s == "pass"] == ["key", "signature", "statement", "intervals"]
-    assert {by[n] for n in ("dataset", "results", "metrics", "config", "prompt", "model", "code", "commit")} == {"skip"}
+    assert {
+        by[n] for n in ("dataset", "results", "metrics", "config", "prompt", "model", "code", "commit", "card")
+    } == {"skip"}
 
 
 # -- a third party edits the signed file -------------------------------------------
@@ -99,8 +109,7 @@ def test_every_single_leaf_of_the_statement_is_covered_by_the_signature(ev):
         bad["signatures"] = ev.envelope["signatures"]
         checks = verify(bad, ev.public, evidence(ev))
         assert failed(checks) == ["signature"], path
-        assert {c.status for c in checks if c.name != "signature"} == {"pass", "skip"}
-        assert [c.name for c in checks if c.status == "pass"] == ["key"], "nothing after a bad signature is believed"
+        assert {c.status for c in checks if c.name != "signature"} == {"skip"}, "nothing unsigned is believed"
         seen += 1
     assert seen > 25
 
@@ -219,7 +228,7 @@ def test_a_metric_left_out_of_the_statement_is_noticed(ev):
     picked = copy.deepcopy(ev.statement)
     del picked["predicate"]["metrics"][1]
     checks = verify(sign(picked, ev.private), ev.public, evidence(ev))
-    assert failed(checks) == ["metrics"]
+    assert failed(checks) == ["metrics", "card"]
     assert "mrr" in detail(checks, "metrics")
 
 
@@ -239,10 +248,10 @@ def none_statement(ev):
 
 def test_none_needs_no_evidence_and_contradicting_evidence_fails(ev):
     env = none_statement(ev)
-    ok = verify(env, ev.public, evidence(ev, prompt=None, model_sha256=None))
-    assert {c.status for c in ok} == {"pass"}
-    assert "none" in detail(ok, "model")
-    assert failed(verify(env, ev.public, evidence(ev))) == ["prompt", "model"]
+    ok = verify(env, ev.public, evidence(ev, prompt=None, model_sha256=None, card=None))
+    assert failed(ok) == []
+    assert [c.name for c in ok if c.status == "claim"] == ["prompt", "model"]
+    assert failed(verify(env, ev.public, evidence(ev, card=None))) == ["prompt", "model"]
 
 
 # -- the card ---------------------------------------------------------------------------

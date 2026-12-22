@@ -7,6 +7,7 @@ import stat
 import subprocess
 from pathlib import Path
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
@@ -70,7 +71,7 @@ def load_private(path: Path) -> Ed25519PrivateKey:
         raise KeyFileError(f"{path} can be read by other users; run chmod 600 on it")
     try:
         key = serialization.load_pem_private_key(data, password=None)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, UnsupportedAlgorithm):
         key = None
     if not isinstance(key, Ed25519PrivateKey):
         raise KeyFileError(f"{path} is not an unencrypted ed25519 private key in PEM form")
@@ -81,7 +82,7 @@ def load_public(path: Path) -> Ed25519PublicKey:
     data = _read(path)
     try:
         key = serialization.load_pem_public_key(data)
-    except ValueError:
+    except (ValueError, UnsupportedAlgorithm):
         key = None
     if not isinstance(key, Ed25519PublicKey):
         raise KeyFileError(f"{path} is not an ed25519 public key in PEM form")

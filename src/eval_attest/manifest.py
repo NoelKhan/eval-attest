@@ -46,7 +46,11 @@ def _walk(name: str, root: Path) -> list[tuple[str, Path]]:
     if not root.is_dir():
         raise ManifestError(f"{name}: {root} not found")
     found = []
-    for folder, dirs, files in os.walk(root):
+
+    def unreadable(e: OSError) -> None:
+        raise ManifestError(f"{name}: can't read {e.filename}: {e.strerror}")
+
+    for folder, dirs, files in os.walk(root, onerror=unreadable):
         dirs[:] = [d for d in dirs if d not in IGNORED]
         for entry in dirs + [f for f in files if f not in IGNORED]:
             path = Path(folder) / entry

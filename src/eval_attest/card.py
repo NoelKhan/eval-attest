@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from . import dsse, keys
+from . import canonical, dsse, keys
 from .statement import NONE
 
 LIMITS = """## What this does not prove
@@ -76,4 +75,4 @@ def render(statement: Mapping[str, Any], key_id: str) -> str:
 
 def render_envelope(envelope: Any, trusted: Ed25519PublicKey) -> str:
     """The card for a signed attestation. Raises dsse.SignatureError unless the trusted key signed it."""
-    return render(json.loads(dsse.verify(envelope, trusted)), keys.key_id(trusted))
+    return render(canonical.loads(dsse.verify(envelope, trusted)), keys.key_id(trusted))

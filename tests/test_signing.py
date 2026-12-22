@@ -110,7 +110,7 @@ def test_private_key_is_not_accepted_as_the_public_one(tmp_path):
         keys.load_public(tmp_path / "k.key")
 
 
-def test_generate_refuses_a_path_git_would_commit(tmp_path, clean_git_env):
+def test_generate_refuses_a_path_git_would_commit(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     with pytest.raises(keys.KeyFileError, match="git"):
         keys.generate(tmp_path / "k.txt")

@@ -21,7 +21,7 @@ def test_wilson_stays_inside_zero_and_one():
 
 
 def test_proportions_get_counts_and_an_interval():
-    m = compute(items({"hit@1": 1}, {"hit@1": 0}, {"hit@1": 1}, {"hit@1": 1}), {"hit@1": "proportion"})[0]
+    m = compute(items({"hit@1": 1}, {"hit@1": 0}, {"hit@1": 1}, {"hit@1": 1}))[0]
     low, high = wilson(3, 4)
     assert m == {
         "name": "hit@1",
@@ -34,25 +34,25 @@ def test_proportions_get_counts_and_an_interval():
 
 
 def test_means_get_no_interval():
-    m = compute(items({"mrr": 1.0}, {"mrr": 0.5}), {"mrr": "mean"})[0]
-    assert m == {"name": "mrr", "kind": "mean", "value": 0.75, "trials": 2}
+    assert compute(items({"mrr": 1.0}, {"mrr": 0.5})) == [{"name": "mrr", "kind": "mean", "value": 0.75, "trials": 2}]
 
 
 @pytest.mark.parametrize(
-    "rows, kinds, message",
+    "rows, message",
     [
-        ([], {"a": "mean"}, "no items"),
-        ([{"b": 1}], {"a": "mean"}, "no score"),
-        ([{"a": 0.5}], {"a": "proportion"}, "0 or 1"),
-        ([{"a": float("nan")}], {"a": "mean"}, "finite"),
-        ([{"a": 1}], {"a": "median"}, "kind"),
+        ([], "no items"),
+        ([{}], "no scores"),
+        ([{"a": 1}, {"b": 1}], "no score for a"),
+        ([{"a": True}], "no score for a"),
+        ([{"a": float("nan")}], "finite"),
+        ([{"a": 10**400}], "finite"),
     ],
 )
-def test_bad_items_are_refused(rows, kinds, message):
+def test_bad_items_are_refused(rows, message):
     with pytest.raises(MetricError, match=message):
-        compute(items(*rows), kinds)
+        compute(items(*rows))
 
 
 def test_duplicate_item_ids_are_refused():
     with pytest.raises(MetricError, match="duplicate"):
-        compute([{"id": "q", "scores": {"a": 1}}] * 2, {"a": "mean"})
+        compute([{"id": "q", "scores": {"a": 1}}] * 2)

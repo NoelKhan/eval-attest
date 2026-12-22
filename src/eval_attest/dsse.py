@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -60,7 +61,10 @@ def verify(envelope: Any, trusted: Ed25519PublicKey) -> bytes:
         except InvalidSignature:
             continue
     # keyid is only a hint. It never makes a signature pass, but it explains the failure.
-    want, claimed = keys.key_id(trusted), [k for k, _ in signatures]
+    # It is also the attacker's text, so only something that looks like a key id is repeated.
+    want = keys.key_id(trusted)
+    claimed = [k for k, _ in signatures]
     if want not in claimed:
-        raise KeyMismatch(f"signed by key {', '.join(map(str, claimed))}, not by the trusted key {want}")
+        shown = [k if isinstance(k, str) and re.fullmatch("[0-9a-f]{64}", k) else "(no valid key id)" for k in claimed]
+        raise KeyMismatch(f"signed by key {', '.join(shown[:3])}, not by the trusted key {want}")
     raise SignatureError("the signature does not match the payload")

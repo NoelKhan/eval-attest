@@ -2,6 +2,9 @@
 # Print a local-repo-assistant folder to evaluate, or nothing when there is none. Usage: ci/find-lra.sh <scratch-dir>
 # Order: $EVAL_ATTEST_LRA_DIR, the sibling folder, then this repo's HEAD (sparse checkouts have no sibling).
 set -uo pipefail
+# In a git hook GIT_DIR names the hook's repository, and wins over `git -C`.
+# shellcheck disable=SC2046  # one name per word
+unset $(git rev-parse --local-env-vars 2>/dev/null)
 cd "$(dirname "$0")/.." || exit 1
 if [ -n "${EVAL_ATTEST_LRA_DIR:-}" ]; then echo "$EVAL_ATTEST_LRA_DIR"; exit 0; fi
 if [ -d ../local-repo-assistant/src ]; then (cd ../local-repo-assistant && pwd); exit 0; fi

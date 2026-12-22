@@ -1,13 +1,13 @@
 """Check an attestation against a trusted key and whatever evidence the verifier has.
 
-Every check ends as pass, fail or skip. A skip means "not checked", and says why.
+Every check ends as pass, fail, skip or claim. A skip means "not checked", and says why.
+A claim is something no evidence could confirm, such as "no model was used".
 Nothing in the statement is read before the signature holds.
 """
 
 from __future__ import annotations
 
 import difflib
-import json
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from . import canonical, card, code, dsse, keys, manifest, metrics, statement
 from .statement import NONE
 
-PASS, FAIL, SKIP = "pass", "fail", "skip"
+PASS, FAIL, SKIP, CLAIM = "pass", "fail", "skip", "claim"
 
 
 @dataclass
@@ -47,6 +47,15 @@ class _Failed(Exception):
 
 class _Skipped(Exception):
     pass
+
+
+class _Claimed(Exception):
+    pass
+
+
+def contradictions(checks: list[Check]) -> list[Check]:
+    """Failures that make a statement wrong. Uncommitted code is a true statement that `verify` rejects."""
+    return [c for c in checks if c.status == FAIL and c.name != "code"]
 
 
 def _same(what: str, got: Any, attested: Any) -> None:
@@ -85,10 +94,14 @@ def _dataset(p: Mapping[str, Any], ev: Evidence) -> str:
     want = p["dataset"]
     if ev.manifest is not None:
         try:
-            listed = manifest.root_of(ev.manifest["files"])
+            files = ev.manifest["files"]
+            listed, size = manifest.root_of(files), sum(f["size"] for f in files)
+            {f["path"] for f in files}
         except (KeyError, TypeError, ValueError):
             raise _Failed("the manifest is not readable") from None
         _same("the manifest's root", listed, want["merkleRoot"])
+        _same("the manifest's file count", len(files), want["fileCount"])
+        _same("the manifest's total size", size, want["totalBytes"])
     if ev.dataset is None:
         raise _Skipped("no --dataset given")
     got = manifest.build(ev.dataset)
@@ -109,13 +122,15 @@ def _results(st: Mapping[str, Any], data: bytes) -> str:
 
 
 def _metrics(p: Mapping[str, Any], data: bytes) -> str:
-    items = statement.parse_results(data)
+    found = {m["name"]: m for m in metrics.compute(statement.parse_results(data))}
     stated = {m["name"]: m for m in p["metrics"]}
-    extra = sorted({name for item in items for name in item["scores"]} - stated.keys())
-    if extra:
+    if extra := sorted(found.keys() - stated.keys()):
         raise _Failed(f"the results also score {', '.join(extra)}, which the attestation leaves out")
-    for m in metrics.compute(items, {name: m["kind"] for name, m in stated.items()}):
+    if missing := sorted(stated.keys() - found.keys()):
+        raise _Failed(f"the results do not score {', '.join(missing)}")
+    for m in found.values():
         want = stated[m["name"]]
+        _same(f"{m['name']}'s kind, going by its scores,", m["kind"], want["kind"])
         for field in ("value", "trials", "successes"):
             if field in m and not _close(m[field], want[field]):
                 raise _Failed(f"{m['name']} {field} recomputes to {m[field]}, the attestation says {want[field]}")
@@ -126,7 +141,7 @@ def _file_hash(p: Mapping[str, Any], name: str, path: Path | None) -> str:
     if p[name] == NONE:
         if path is not None:
             raise _Failed(f"a {name} was given, but the attestation says none was used")
-        return "attested as none"
+        raise _Claimed("the signer says none was used; nothing can confirm that")
     if path is None:
         raise _Skipped(f"no --{name} given")
     _same(f"the {name}'s SHA-256", canonical.sha256(path.read_bytes()), p[name]["sha256"])
@@ -137,7 +152,7 @@ def _model(p: Mapping[str, Any], digest: str | None) -> str:
     if p["model"] == NONE:
         if digest is not None:
             raise _Failed("a model digest was given, but the attestation says none was used")
-        return "attested as none"
+        raise _Claimed("the signer says none was used; nothing can confirm that")
     if digest is None:
         raise _Skipped("no --model-sha256 given")
     _same("the model's SHA-256", digest.removeprefix("sha256:").lower(), p["model"]["sha256"])
@@ -145,10 +160,10 @@ def _model(p: Mapping[str, Any], digest: str | None) -> str:
 
 
 def _code(p: Mapping[str, Any], folder: Path | None) -> str:
-    if folder is None:
-        raise _Skipped("no --code given")
     if p["code"]["dirty"]:
         raise _Failed("the evaluation ran on uncommitted changes, so no commit describes its code")
+    if folder is None:
+        raise _Skipped("no --code given")
     got = code.describe(folder)
     if got["dirty"]:
         raise _Failed(f"{folder} has uncommitted changes")
@@ -172,8 +187,11 @@ def _commit(p: Mapping[str, Any], folder: Path | None) -> str:
     return f"commit {want['commit'][:12]} holds that tree"
 
 
-def _card(st: Mapping[str, Any], key_id: str, path: Path) -> str:
-    want, got = card.render(st, key_id).splitlines(), path.read_text(encoding="utf-8").splitlines()
+def _card(st: Mapping[str, Any], key_id: str, path: Path | None) -> str:
+    if path is None:
+        raise _Skipped("no --card given")
+    # split, not splitlines: that also breaks on characters Markdown doesn't, which could hide a row.
+    want, got = card.render(st, key_id).split("\n"), path.read_text(encoding="utf-8").split("\n")
     if got != want:
         changed = [d for d in difflib.ndiff(want, got) if d[0] == "+"] or ["a line is missing"]
         raise _Failed(f"the card differs from the attestation, first at: {changed[0].removeprefix('+ ')}")
@@ -188,7 +206,7 @@ def _open(envelope: Any, trusted: Ed25519PublicKey) -> tuple[list[Check], bytes 
     except dsse.KeyMismatch as e:
         return [Check("key", FAIL, str(e)), Check("signature", SKIP, "not signed by the trusted key")], None
     except dsse.SignatureError as e:
-        return [key_ok, Check("signature", FAIL, str(e))], None
+        return [Check("key", SKIP, "no signature by the trusted key held"), Check("signature", FAIL, str(e))], None
     return [key_ok, Check("signature", PASS, "ed25519 over the DSSE payload")], payload
 
 
@@ -197,6 +215,8 @@ def _run(name: str, check: Callable[[], str]) -> Check:
         return Check(name, PASS, check())
     except _Skipped as e:
         return Check(name, SKIP, str(e))
+    except _Claimed as e:
+        return Check(name, CLAIM, str(e))
     except (_Failed, OSError, ValueError) as e:  # evidence that can't be read is a failure, not a skip
         return Check(name, FAIL, str(e))
 
@@ -209,7 +229,7 @@ def _with_results(path: Path | None, check: Callable[[bytes], str]) -> str:
 
 def _parse(payload: bytes | None) -> Any:
     try:
-        return json.loads(payload or b"")
+        return canonical.loads(payload or b"")
     except ValueError:
         return None
 
@@ -229,9 +249,8 @@ def verify(envelope: Any, trusted: Ed25519PublicKey, evidence: Evidence) -> list
         "model": lambda: _model(p, evidence.model_sha256),
         "code": lambda: _code(p, evidence.code),
         "commit": lambda: _commit(p, evidence.code),
+        "card": lambda: _card(st, keys.key_id(trusted), evidence.card),
     }
-    if (page := evidence.card) is not None:
-        todo["card"] = lambda: _card(st, keys.key_id(trusted), page)
     stop = "the signature did not hold" if payload is None else ""
     for name, check in todo.items():
         checks.append(Check(name, SKIP, stop) if stop else _run(name, check))

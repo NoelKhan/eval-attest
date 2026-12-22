@@ -4,6 +4,9 @@
 #   full : preflight, static, unit, example, e2e (e2e skips without local-repo-assistant or pdftotext)
 #   fast : preflight, static, unit, example
 set -uo pipefail
+# In a git hook GIT_DIR names the hook's repository, and wins over `git -C`.
+# shellcheck disable=SC2046  # one name per word
+unset $(git rev-parse --local-env-vars 2>/dev/null)
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
 FAST=0
@@ -51,7 +54,7 @@ stage_preflight() {
 stage_static() {
   "$PY" -m ruff check --no-cache src tests || return 1
   "$PY" -m ruff format --no-cache --check src tests || return 1
-  if command -v shellcheck >/dev/null; then shellcheck ci/*.sh; else echo "shellcheck not installed; skipped"; fi
+  if command -v shellcheck >/dev/null; then shellcheck ci/*.sh; else echo "PARTIAL: shellcheck not installed"; fi
 }
 
 # Two halves side by side: together they take as long as the slower one.
@@ -61,6 +64,9 @@ stage_unit() {
   "$PY" -m pytest -q -p no:cacheprovider --ignore tests/test_verify.py -rs || rc=1
   wait "$half" || rc=1
   cat "$OUT/unit-verify.log"
+  if [ -z "${EVAL_ATTEST_LRA_DIR:-}" ] || ! command -v pdftotext >/dev/null; then
+    echo "PARTIAL: the lra tests need local-repo-assistant and pdftotext"
+  fi
   return "$rc"
 }
 
@@ -80,6 +86,7 @@ for s in "${RUN_STAGES[@]}"; do
   dur=$(( $(date +%s) - start ))
   status=pass
   if [ $rc -eq 0 ] && grep -q '^SKIP:' "$OUT/$s.log"; then status=skip; fi
+  if [ $rc -eq 0 ] && grep -q '^PARTIAL:' "$OUT/$s.log"; then status=partial; fi
   if [ $rc -ne 0 ]; then status=fail; FAILED=1; fi
   tail -n 3 "$OUT/$s.log" | sed 's/^/   /'
   printf '   -> %s (%ss)\n' "$status" "$dur"

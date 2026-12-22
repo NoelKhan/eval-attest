@@ -8,6 +8,7 @@ and the manifest are as private as the dataset.
 from __future__ import annotations
 
 import json
+import tempfile
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from . import canonical, code, dsse, evaluators, manifest
 from .evaluators import lra
 from .statement import build_statement
-from .verify import FAIL, Check, Evidence, verify
+from .verify import Check, Evidence, contradictions, verify
 
 
 class BundleError(ValueError):
@@ -50,7 +51,10 @@ def run_lra(
         raise BundleError(f"{tool} has uncommitted changes, so no commit describes it (--allow-dirty records that)")
     parts = lra.dataset(tool, corpus, cases)
     before, started = manifest.build(parts), _now()
-    result = lra.evaluate(tool, corpus, cases, k)
+    with tempfile.TemporaryDirectory(prefix="eval-attest-code-") as tmp:
+        # A clean checkout runs from a fresh copy of its commit, so what is attested is what runs.
+        source = None if described["dirty"] else code.export(tool, Path(tmp) / "code") / "src"
+        result = lra.evaluate(tool, corpus, cases, k, source)
     result.dataset_name = name or result.dataset_name
     finished = _now()
     if manifest.build(parts) != before or code.describe(tool) != described:
@@ -76,7 +80,6 @@ def write(
         prompt=None,
         config=config,
         code=described,
-        kinds=result.kinds,
         results=results,
         environment=result.environment,
         started_on=started,
@@ -93,14 +96,14 @@ def write(
 def sign(folder: Path, private: Ed25519PrivateKey) -> tuple[Path, list[Check]]:
     """Sign the bundle's statement, unless the files beside it contradict it."""
     try:
-        statement = json.loads((folder / "statement.json").read_bytes())
+        statement = canonical.loads((folder / "statement.json").read_bytes())
     except (OSError, ValueError):
         raise BundleError(f"no readable statement.json in {folder}") from None
     envelope = dsse.sign(canonical.dumps(statement), private)
     evidence = Evidence(results=folder / "results.jsonl", config=folder / "config.json")
     if (folder / "manifest.json").is_file():
-        evidence.manifest = json.loads((folder / "manifest.json").read_bytes())
-    failures = [c for c in verify(envelope, private.public_key(), evidence) if c.status == FAIL]
+        evidence.manifest = canonical.loads((folder / "manifest.json").read_bytes())
+    failures = contradictions(verify(envelope, private.public_key(), evidence))
     path = folder / "attestation.json"
     if not failures:
         path.write_text(_pretty(envelope), encoding="utf-8")

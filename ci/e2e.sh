@@ -2,6 +2,9 @@
 # The real CLI, end to end: run, sign with a throwaway key, card, strict verify, repeat the committed
 # example's result, then tamper with each thing a verifier can hold. Usage: ci/e2e.sh <python> <out-dir> <lra-dir>
 set -uo pipefail
+# In a git hook GIT_DIR names the hook's repository, and wins over `git -C`.
+# shellcheck disable=SC2046  # one name per word
+unset $(git rev-parse --local-env-vars 2>/dev/null)
 cd "$(dirname "$0")/.." || exit 1
 PY=$1 W=$2/e2e LRA=$3
 [ -n "$LRA" ] || { echo "SKIP: local-repo-assistant not found"; exit 0; }

@@ -5,13 +5,14 @@ import pytest
 from helpers import build_template, load_evaluation
 
 
-@pytest.fixture(autouse=True)
-def clean_git_env(monkeypatch):
-    """Git hooks export GIT_DIR and friends, which would point test repos at the real one."""
+def pytest_configure():
+    """Git hooks export GIT_DIR and friends, which would point test repos at the real one.
+
+    Done before anything runs, because shared fixtures start before any per-test one.
+    """
     for name in [n for n in os.environ if n.startswith("GIT_")]:
-        monkeypatch.delenv(name)
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+        del os.environ[name]
+    os.environ["GIT_CONFIG_GLOBAL"] = os.environ["GIT_CONFIG_SYSTEM"] = os.devnull
 
 
 @pytest.fixture(scope="session")

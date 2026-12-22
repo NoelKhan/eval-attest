@@ -25,34 +25,38 @@ from . import EvaluatorError, Run
 CORPUS = "examples/corpus/greenhouse"
 CASES = "examples/eval/greenhouse.jsonl"
 
-# Runs inside lra's own package: argv is the corpus, the index, the cases and k.
+# Runs inside lra's own package: argv is the corpus, the index, the cases, k and the source folder.
 PER_ITEM = """
 import argparse, json, sqlite3, sys
 from pathlib import Path
 from local_repo_assistant import __version__
 from local_repo_assistant.cli import Session
 from local_repo_assistant.evaluate import load_cases, run
-root, index, cases, k = sys.argv[1:]
+root, index, cases, k, source = sys.argv[1:]
 session = Session(argparse.Namespace(root=root, index=index))
 if session.index.embed_model:
     raise SystemExit("the index holds embeddings; expected BM25 only")
+if not Path(sys.modules["local_repo_assistant"].__file__).resolve().is_relative_to(Path(source).resolve()):
+    raise SystemExit("another local_repo_assistant was imported")
 found = run(load_cases(Path(cases)), lambda q, n: [h.chunk for h in session.search(q, n)], int(k))
 print(json.dumps({"version": __version__, "sqlite": sqlite3.sqlite_version,
                   "items": [{"rank": r.rank, "top": r.top} for r in found]}))
 """
 
 
-def _python(tool: Path, args: Sequence[str], cache: Path) -> str:
+def _python(source: Path, args: Sequence[str], tmp: Path) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("LRA_", "PYTHON"))}
-    env |= {"PYTHONPATH": str(tool / "src"), "PYTHONPYCACHEPREFIX": str(cache), "PYTHONHASHSEED": "0"}
-    out = subprocess.run([sys.executable, *args], capture_output=True, text=True, env=env)
+    env |= {"PYTHONPATH": str(source), "PYTHONPYCACHEPREFIX": str(tmp / "pycache"), "PYTHONHASHSEED": "0"}
+    env["PYTHONUTF8"] = "1"  # lra reads the questions in the locale's encoding
+    # Python looks for modules in the current folder first, so it must not be the caller's.
+    out = subprocess.run([sys.executable, *args], capture_output=True, encoding="utf-8", env=env, cwd=tmp)
     if out.returncode:
         raise EvaluatorError(f"local-repo-assistant failed: {out.stderr.strip()[-400:]}")
-    return out.stdout
+    return out
 
 
 def _pdftotext(corpus: Path) -> str | None:
-    if not any(corpus.rglob("*.pdf")):
+    if not any(p.suffix.lower() == ".pdf" for p in corpus.rglob("*")):  # as lra decides it
         return None
     exe = shutil.which("pdftotext")
     if not exe:
@@ -75,22 +79,29 @@ def dataset(tool: Path, corpus: Path | None = None, cases: Path | None = None) -
     return {"corpus": corpus or tool / CORPUS, "cases": cases or tool / CASES}
 
 
-def evaluate(tool: Path, corpus: Path | None = None, cases: Path | None = None, k: int = 5) -> Run:
+def evaluate(
+    tool: Path, corpus: Path | None = None, cases: Path | None = None, k: int = 5, source: Path | None = None
+) -> Run:
+    """Score the corpus with the code in `source` (default: the checkout's own src folder)."""
     if k < 1:
         raise EvaluatorError("k must be at least 1")
     tool = Path(tool).resolve()
     if not (tool / "src" / "local_repo_assistant" / "evaluate.py").is_file():
         raise EvaluatorError(f"{tool} is not a local-repo-assistant checkout")
     parts = {name: Path(p).resolve() for name, p in dataset(tool, corpus, cases).items()}
+    source = Path(source).resolve() if source else tool / "src"
     root, questions = str(parts["corpus"]), str(parts["cases"])
     pdftotext = _pdftotext(parts["corpus"])
     with tempfile.TemporaryDirectory(prefix="eval-attest-") as tmp:
-        index, cache = str(Path(tmp) / "index.sqlite"), Path(tmp) / "pycache"  # never inside the dataset
+        work = Path(tmp).resolve()
+        index = str(work / "index.sqlite")  # never inside the dataset
         cli = ["-m", "local_repo_assistant.cli"]
-        _python(tool, [*cli, "index", root, "--index", index, "--lexical-only"], cache)
+        log = _python(source, [*cli, "index", root, "--index", index, "--lexical-only"], work).stderr
+        if "; skipped " in log:
+            raise EvaluatorError(f"lra could not read part of the corpus: {log.strip()[-300:]}")
         where = ["eval", "-C", root, "--index", index, "--no-update", "-k", str(k), "--json", questions]
-        reported = json.loads(_python(tool, [*cli, *where], cache))
-        raw = json.loads(_python(tool, ["-c", PER_ITEM, root, index, questions, str(k)], cache))
+        reported = json.loads(_python(source, [*cli, *where], work).stdout)
+        raw = json.loads(_python(source, ["-c", PER_ITEM, root, index, questions, str(k), str(source)], work).stdout)
     cutoffs = sorted({c for c in (1, 3, k) if c <= k})  # lra also prints hit@3 for k=1, from one passage
     items = [
         {
@@ -112,7 +123,6 @@ def evaluate(tool: Path, corpus: Path | None = None, cases: Path | None = None, 
         evaluator={"name": "local-repo-assistant eval", "version": raw["version"]},
         dataset_name=f"{parts['corpus'].name} (local-repo-assistant)",
         items=items,
-        kinds={f"hit@{c}": "proportion" for c in cutoffs} | {"mrr": "mean"},
         config={"evaluator": "lra-bm25", "retriever": "bm25", "embeddings": False, "k": k},
         environment=environment,
         reported=reported,

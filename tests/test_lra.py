@@ -37,7 +37,6 @@ def test_scores_match_what_lra_eval_prints(tool):
     for name in ("hit@1", "hit@3", "hit@5", "mrr"):
         scores = [i["scores"][name] for i in run.items]
         assert sum(scores) / len(scores) == pytest.approx(run.reported[name], abs=1e-12)
-    assert run.kinds == {"hit@1": "proportion", "hit@3": "proportion", "hit@5": "proportion", "mrr": "mean"}
 
 
 @needs_lra
@@ -85,7 +84,7 @@ def test_a_total_that_disagrees_with_the_items_is_refused():
 @needs_lra
 def test_no_cutoff_beyond_k_is_scored(tool):
     # `lra eval -k 1` prints hit@3 too, but only one passage was retrieved.
-    assert set(lra.evaluate(tool, k=1).kinds) == {"hit@1", "mrr"}
+    assert set(lra.evaluate(tool, k=1).items[0]["scores"]) == {"hit@1", "mrr"}
 
 
 @pytest.mark.parametrize("k", [0, -1])

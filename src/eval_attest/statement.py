@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import math
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -35,13 +33,17 @@ class StatementError(ValueError):
 def parse_results(data: bytes) -> list[dict[str, Any]]:
     """Per-item results: JSON Lines of {"id": ..., "scores": {metric: number}, ...}."""
     items = []
-    for number, line in enumerate(data.splitlines(), 1):
+    for number, line in enumerate(data.removesuffix(b"\n").split(b"\n"), 1):
         try:
-            item = json.loads(line)
-        except ValueError:
-            raise StatementError(f"results line {number} is not JSON") from None
-        if not isinstance(item, dict) or "id" not in item or not isinstance(item.get("scores"), dict):
-            raise StatementError(f"results line {number} needs an id and scores")
+            item = canonical.loads(line)
+        except ValueError as e:
+            raise StatementError(f"results line {number}: {str(e)[:80]}") from None
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("id"), str)
+            or not isinstance(item.get("scores"), dict)
+        ):
+            raise StatementError(f"results line {number} needs a text id and scores")
         items.append(item)
     if not items:
         raise StatementError("results are empty")
@@ -57,7 +59,6 @@ def build_statement(
     prompt: bytes | None,
     config: bytes,
     code: Mapping[str, Any],
-    kinds: Mapping[str, str],
     results: bytes,
     environment: Mapping[str, str],
     started_on: str,
@@ -82,7 +83,7 @@ def build_statement(
             "prompt": {"sha256": canonical.sha256(prompt)} if prompt is not None else NONE,
             "config": {"sha256": canonical.sha256(config)},
             "code": dict(code),
-            "metrics": metrics.compute(items, kinds),
+            "metrics": metrics.compute(items),
             "results": {"count": len(items)},
             "environment": dict(environment),
             "startedOn": started_on,
@@ -92,11 +93,11 @@ def build_statement(
 
 
 def _is(kind: type) -> Any:
-    return lambda v: isinstance(v, kind) and not (kind is int and isinstance(v, bool))
+    return lambda v: isinstance(v, kind)
 
 
-def _number(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+def _count(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2**63
 
 
 def _hex(length: int) -> Any:
@@ -111,8 +112,18 @@ def _none_or(shape: Any) -> Any:
     return lambda v: v == NONE or not _problems(v, shape, "")
 
 
-_INTERVAL = {"method": _equals("wilson"), "confidence": _equals(metrics.CONFIDENCE), "low": _number, "high": _number}
-_METRIC = {"name": _is(str), "kind": lambda v: v in ("proportion", "mean"), "value": _number, "trials": _is(int)}
+_INTERVAL = {
+    "method": _equals("wilson"),
+    "confidence": _equals(metrics.CONFIDENCE),
+    "low": metrics.is_number,
+    "high": metrics.is_number,
+}
+_METRIC = {
+    "name": _is(str),
+    "kind": lambda v: v in ("proportion", "mean"),
+    "value": metrics.is_number,
+    "trials": _count,
+}
 _SHAPE = {
     "_type": _equals(STATEMENT_TYPE),
     "predicateType": _equals(PREDICATE_TYPE),
@@ -123,15 +134,15 @@ _SHAPE = {
             "name": _is(str),
             "algorithm": _equals(ALGORITHM),
             "merkleRoot": _hex(64),
-            "fileCount": _is(int),
-            "totalBytes": _is(int),
+            "fileCount": _count,
+            "totalBytes": _count,
         },
         "model": _none_or({"name": _is(str), "sha256": _hex(64)}),
         "prompt": _none_or({"sha256": _hex(64)}),
         "config": {"sha256": _hex(64)},
         "code": {"commit": _hex(40), "tree": _hex(40), "path": _is(str), "dirty": _is(bool)},
         "metrics": lambda v: isinstance(v, list) and len(v) > 0,
-        "results": {"count": _is(int)},
+        "results": {"count": _count},
         "environment": _is(dict),
         "startedOn": _is(str),
         "finishedOn": _is(str),
@@ -161,7 +172,7 @@ def problems(statement: Any) -> list[str]:
         where = f"metrics.{i}"
         shape = dict(_METRIC)
         if isinstance(metric, dict) and metric.get("kind") == "proportion":
-            shape |= {"successes": _is(int), "interval": _INTERVAL}
+            shape |= {"successes": _count, "interval": _INTERVAL}
         found += _problems(metric, shape, where)
         names.append(metric.get("name") if isinstance(metric, dict) else None)
     if not found and len(set(names)) != len(names):

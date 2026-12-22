@@ -15,7 +15,6 @@ class Run:
     evaluator: dict[str, str]
     dataset_name: str
     items: list[dict[str, Any]]  # {"id": ..., "scores": {...}, ...}, one per question
-    kinds: dict[str, str]  # score name -> "proportion" or "mean"
     config: dict[str, Any]
     environment: dict[str, str]
     reported: dict[str, float]  # the totals the evaluator printed itself

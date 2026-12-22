@@ -26,32 +26,49 @@ def wilson(successes: int, trials: int) -> tuple[float, float]:
     return low, high
 
 
-def compute(items: Sequence[Mapping[str, Any]], kinds: Mapping[str, str]) -> list[dict[str, Any]]:
-    """One entry per metric in `kinds`, which maps a score name to "proportion" or "mean"."""
+def _scores(items: Sequence[Mapping[str, Any]], name: str) -> list[float]:
+    out = []
+    for item in items:
+        score = item["scores"].get(name)
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            raise MetricError(f"item {item['id']} has no score for {name}")
+        if not is_number(score):
+            raise MetricError(f"item {item['id']}: {name} is not finite")
+        out.append(score)
+    return out
+
+
+def is_number(value: Any) -> bool:
+    """A finite number that fits a float. JSON integers have no upper bound."""
+    try:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def compute(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """One entry per score name. Every item must have every score.
+
+    The kind follows from the scores, so nobody can relabel a metric to lose its interval:
+    all 0 or 1 is a proportion, anything else is a mean.
+    """
     if not items:
         raise MetricError("no items to score")
-    ids = [item.get("id") for item in items]
-    if len(set(ids)) != len(ids):
+    if len({item["id"] for item in items}) != len(items):
         raise MetricError("duplicate item ids")
+    names = sorted({name for item in items for name in item["scores"]})
+    if not names:
+        raise MetricError("the items have no scores")
     out = []
-    for name, kind in kinds.items():
-        scores = []
-        for item in items:
-            score = item.get("scores", {}).get(name)
-            if isinstance(score, bool) or not isinstance(score, (int, float)):
-                raise MetricError(f"item {item.get('id')} has no score for {name}")
-            if not math.isfinite(score):
-                raise MetricError(f"item {item.get('id')}: {name} is not finite")
-            scores.append(score)
-        entry: dict[str, Any] = {"name": name, "kind": kind, "value": math.fsum(scores) / len(scores)}
-        if kind == "proportion":
-            if any(s not in (0, 1) for s in scores):
-                raise MetricError(f"{name} is a proportion, so every score must be 0 or 1")
-            low, high = wilson(int(sum(scores)), len(scores))
-            entry["successes"] = int(sum(scores))
-            entry["interval"] = {"method": "wilson", "confidence": CONFIDENCE, "low": low, "high": high}
-        elif kind != "mean":
-            raise MetricError(f"unknown metric kind: {kind}")
-        entry["trials"] = len(scores)
-        out.append(entry)
+    for name in names:
+        scores = _scores(items, name)
+        n = len(scores)
+        if all(s in (0, 1) for s in scores):
+            k = int(sum(scores))
+            low, high = wilson(k, n)
+            interval = {"method": "wilson", "confidence": CONFIDENCE, "low": low, "high": high}
+            counts = {"value": k / n, "successes": k, "trials": n, "interval": interval}
+            out.append({"name": name, "kind": "proportion", **counts})
+        else:
+            out.append({"name": name, "kind": "mean", "value": math.fsum(scores) / n, "trials": n})
     return out

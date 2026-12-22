@@ -4,6 +4,7 @@ import os
 import pytest
 from helpers import git
 from test_lra import needs_lra, tool  # noqa: F401  (fixture)
+from test_verify import honest_card
 
 from eval_attest import canonical, keys
 from eval_attest.cli import main
@@ -20,7 +21,7 @@ def full(ev):
     return [
         *("--dataset", f"data={ev.data}", "--results", str(ev.tmp / "results.jsonl")),
         *("--config", str(ev.tmp / "config.json"), "--prompt", str(ev.tmp / "prompt.txt")),
-        *("--model-sha256", "ab" * 32, "--code", str(ev.tool)),
+        *("--model-sha256", "ab" * 32, "--code", str(ev.tool), "--card", str(honest_card(ev))),
     ]
 
 
@@ -38,7 +39,7 @@ def test_verify_says_what_it_did_not_check_and_strict_fails_on_it(signed, capsys
     _, args = signed
     assert main(["verify", *args]) == 0
     out = capsys.readouterr().out
-    assert "not checked: dataset, results, metrics, config, prompt, model, code, commit" in out
+    assert "not checked: dataset, results, metrics, config, prompt, model, code, commit, card" in out
     assert main(["verify", *args, "--strict"]) == 1
 
 
