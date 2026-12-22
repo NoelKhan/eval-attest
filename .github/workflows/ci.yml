@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint, test and verify the example (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12']
+    env:
+      EVAL_ATTEST_LRA_DIR: ${{ github.workspace }}/.data/local-repo-assistant
+    steps:
+      - uses: actions/checkout@v7
+      # The evaluated tool and its public dataset, pinned so the example's dataset can't drift.
+      - uses: actions/checkout@v7
+        with:
+          repository: NoelKhan/local-repo-assistant
+          ref: ad2badd4f7a42154a0788962bf1d2eaed35d20a2
+          path: .data/local-repo-assistant
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends poppler-utils
+      # Not the e2e stage: its byte-for-byte repeat needs the poppler version that made the example.
+      - run: bash ci/run.sh --fast
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ci-report-py${{ matrix.python }}
+          path: .data/ci/
+          include-hidden-files: true
+          if-no-files-found: warn

@@ -1,0 +1,6 @@
+{
+  "evaluator": "lra-bm25",
+  "retriever": "bm25",
+  "embeddings": false,
+  "k": 5
+}

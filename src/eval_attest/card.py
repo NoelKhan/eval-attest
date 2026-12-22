@@ -1,4 +1,4 @@
-"""The result card: a page made only from the signed statement, so it can be compared byte for byte."""
+"""The result card: a page made only from the signed statement, so it can be compared line for line."""
 
 from __future__ import annotations
 

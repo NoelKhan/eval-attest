@@ -1,0 +1,88 @@
+{
+  "algorithm": "rfc6962-sha256",
+  "root": "12df8db9dd0f64c5d55fd8c70e3c3ea475c663b7c5aa30e3f70886e91ec0368b",
+  "fileCount": 16,
+  "totalBytes": 17498,
+  "files": [
+    {
+      "path": "cases",
+      "sha256": "2fd017b57a4efac474fe360756a201153e21567250661c6f200553465cd2726c",
+      "size": 3276
+    },
+    {
+      "path": "corpus/Makefile",
+      "sha256": "ce040d47ca39851fafa1a0fe8a8d16fed867634dcca53f5f436577a092c47bd7",
+      "size": 158
+    },
+    {
+      "path": "corpus/README.md",
+      "sha256": "45cce5a3afa01e1fa787082a26fd1f5b7f4be70409706c8e820685721ae40165",
+      "size": 1756
+    },
+    {
+      "path": "corpus/deploy/greenhouse.service",
+      "sha256": "aeeedc921a7ba11b23abf4379a5082cd31f7651405b9b0621cb3b1c47fa82f3d",
+      "size": 259
+    },
+    {
+      "path": "corpus/docs/architecture.md",
+      "sha256": "8134c6182147aa3930a0bbb38b71c22dcaf5ea95215f47ef61c175bbfcd3b73d",
+      "size": 1368
+    },
+    {
+      "path": "corpus/docs/decisions/0002-sqlite-over-postgres.md",
+      "sha256": "c7f82af6a9e709cb015635dac606259f0c1a79db46e90a4d10b54625178a4119",
+      "size": 594
+    },
+    {
+      "path": "corpus/docs/operations.md",
+      "sha256": "42173b65230659e14817315c15d032f42dfdae1080b2883e1ad8ce053ff0073a",
+      "size": 1386
+    },
+    {
+      "path": "corpus/manual/hardware-manual.pdf",
+      "sha256": "dd93799e92805fe92b98205757aec93b716fd55e5da6766af9486fa3873de14b",
+      "size": 2062
+    },
+    {
+      "path": "corpus/src/greenhouse/__init__.py",
+      "sha256": "c44781cbf3eda1ab19f2d2a0d7c7a880ba4dbc66fa871da97ff95e72f4632f45",
+      "size": 82
+    },
+    {
+      "path": "corpus/src/greenhouse/actuators.py",
+      "sha256": "c6c580eefa89556c9a938f1769d072065b9869cc3115c255206de20894cae06a",
+      "size": 1144
+    },
+    {
+      "path": "corpus/src/greenhouse/api.py",
+      "sha256": "8aae32dfe3e2f74890d866a30ff63c6b756b3460e2768284eaa47c7a876448f8",
+      "size": 1051
+    },
+    {
+      "path": "corpus/src/greenhouse/config.py",
+      "sha256": "484be8e8ca7676e7d6c636d3dfe9a5ff54ee37524eec1029ccda3db43de4508c",
+      "size": 766
+    },
+    {
+      "path": "corpus/src/greenhouse/rules.py",
+      "sha256": "732def4486db1b538df5552d1f4f3e7e4b92c1a4e4c20e8df1e38dd5c72804e3",
+      "size": 1310
+    },
+    {
+      "path": "corpus/src/greenhouse/sensors.py",
+      "sha256": "558e5c82d381131429738a2158aedbeed9dd7eb1bdb3cc1af55666b49662bc90",
+      "size": 1050
+    },
+    {
+      "path": "corpus/tests/test_rules.py",
+      "sha256": "1190c97a78401ce27b6c166a56b8afaa9351c6339c8045f42cbe1fe850af021d",
+      "size": 254
+    },
+    {
+      "path": "corpus/web/dashboard.ts",
+      "sha256": "7522372c12381d656482de9f28df9e4a6db847d82c0f6a74aa68070b223ec76c",
+      "size": 982
+    }
+  ]
+}
