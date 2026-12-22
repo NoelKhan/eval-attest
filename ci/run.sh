@@ -68,7 +68,7 @@ stage_example() { "$ROOT/ci/example.sh" "$PY" "$OUT" "${EVAL_ATTEST_LRA_DIR:-}";
 
 stage_e2e() { "$ROOT/ci/e2e.sh" "$PY" "$OUT" "${EVAL_ATTEST_LRA_DIR:-}"; }
 
-EVAL_ATTEST_LRA_DIR=$("$ROOT/ci/find-lra.sh" "$OUT")
+EVAL_ATTEST_LRA_DIR=$("$ROOT/ci/find-lra.sh" "$OUT") || { echo "find-lra failed" >&2; exit 1; }
 if [ -n "$EVAL_ATTEST_LRA_DIR" ]; then export EVAL_ATTEST_LRA_DIR; else unset EVAL_ATTEST_LRA_DIR; fi
 
 for s in "${RUN_STAGES[@]}"; do
