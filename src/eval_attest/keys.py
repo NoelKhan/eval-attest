@@ -1,0 +1,88 @@
+"""Local ed25519 keys. Nothing here prints, logs or returns private key material as text."""
+
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from . import canonical
+
+
+class KeyFileError(ValueError):
+    pass
+
+
+def key_id(public: Ed25519PublicKey) -> str:
+    """SHA-256 of the DER public key."""
+    return canonical.sha256(
+        public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    )
+
+
+def _git_would_commit(path: Path) -> bool:
+    def git(*args: str) -> int:
+        return subprocess.run(["git", "-C", str(path.parent), *args], capture_output=True).returncode
+
+    try:
+        return git("rev-parse", "--is-inside-work-tree") == 0 and git("check-ignore", "-q", str(path.resolve())) != 0
+    except FileNotFoundError:
+        return False
+
+
+def generate(path: Path) -> Path:
+    """Write a new private key to `path` (mode 600) and its public key to `path`.pub."""
+    path = Path(path)
+    public_path = path.with_name(path.name + ".pub")
+    for p in (path, public_path):
+        if p.exists():
+            raise KeyFileError(f"{p} exists; not overwriting a key")
+    if not path.parent.is_dir():
+        raise KeyFileError(f"no such folder: {path.parent}")
+    if _git_would_commit(path):
+        raise KeyFileError(f"{path} is in a git work tree and not ignored; keep private keys where git can't add them")
+    private = Ed25519PrivateKey.generate()
+    pem = private.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+        fh.write(pem)
+    public_path.write_bytes(
+        private.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    )
+    return public_path
+
+
+def _read(path: Path) -> bytes:
+    try:
+        return Path(path).read_bytes()
+    except OSError as e:
+        raise KeyFileError(f"can't read key {path}: {e.strerror}") from None
+
+
+def load_private(path: Path) -> Ed25519PrivateKey:
+    data = _read(path)
+    if os.name == "posix" and stat.S_IMODE(os.stat(path).st_mode) & 0o077:
+        raise KeyFileError(f"{path} can be read by other users; run chmod 600 on it")
+    try:
+        key = serialization.load_pem_private_key(data, password=None)
+    except (ValueError, TypeError):
+        key = None
+    if not isinstance(key, Ed25519PrivateKey):
+        raise KeyFileError(f"{path} is not an unencrypted ed25519 private key in PEM form")
+    return key
+
+
+def load_public(path: Path) -> Ed25519PublicKey:
+    data = _read(path)
+    try:
+        key = serialization.load_pem_public_key(data)
+    except ValueError:
+        key = None
+    if not isinstance(key, Ed25519PublicKey):
+        raise KeyFileError(f"{path} is not an ed25519 public key in PEM form")
+    return key
