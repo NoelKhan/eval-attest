@@ -15,6 +15,7 @@ Merkle manifest, eval-result predicate, ed25519 signing in DSSE envelopes, `keyg
 
 - Keyless signing with sigstore, which also gives a trusted timestamp and a public log.
 - Commit to a dataset and a config before the run, so that picking the best of several runs shows.
+- Say what the evaluator read, so files in the dataset that it ignored are listed.
 - Merkle inclusion proofs: reveal one item and prove it was in the attested dataset.
 - Salted hashes for small results files that could be guessed.
 - `lra eval --json` with per-question ranks upstream, so the wrapper needs no code inside lra's package.

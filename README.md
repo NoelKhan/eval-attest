@@ -66,39 +66,41 @@ something, get the key from somewhere you trust.
 
 ## What verify checks
 
-Each check ends as `ok`, `FAIL` or `--` (not checked, for lack of evidence). The last lines list what was
-not checked. The exit code is 0 when nothing failed, 1 when something did, and 2 for bad usage.
-`--strict` also fails when a check could not run.
+Each check ends as `ok`, `FAIL`, `--` (not checked, for lack of evidence) or `says` (only the signer's
+word: nobody can confirm "no model was used"). The last lines list the last two kinds. The exit code is
+0 when nothing failed, 1 when something did, and 2 for bad usage or unreadable input. `--strict` also
+fails when a check could not run. It accepts `says`.
 
-| check       | fails when                                                                | needs                 |
-| ----------- | ------------------------------------------------------------------------- | --------------------- |
-| `key`       | another key signed it                                                     | `--key`               |
-| `signature` | any byte of the statement or the signature changed                        |                       |
-| `statement` | it is not a valid eval-result statement                                   |                       |
-| `intervals` | a proportion, its counts and its interval disagree                        |                       |
-| `dataset`   | a file was edited, added, removed or renamed; `--manifest` names it       | `--dataset NAME=PATH` |
-| `results`   | the per-item results changed                                              | `--results`           |
-| `metrics`   | the values don't follow from the results, or a scored metric was left out | `--results`           |
-| `config`    | the config changed                                                        | `--config`            |
-| `prompt`    | the prompt changed, or one is given where none was used                   | `--prompt`            |
-| `model`     | the digest differs, or one is given where none was used                   | `--model-sha256`      |
-| `code`      | the folder's git tree differs, or the run used uncommitted code           | `--code`              |
-| `commit`    | the attested commit is missing, or holds different code                   | `--code`              |
-| `card`      | the published card differs from what the attestation says                 | `--card`              |
+| check       | fails when                                                                               | needs                 |
+| ----------- | ---------------------------------------------------------------------------------------- | --------------------- |
+| `key`       | another key signed it, going by its key id                                               | `--key`               |
+| `signature` | any byte of the statement or the signature changed                                       |                       |
+| `statement` | it is not a valid eval-result statement                                                  |                       |
+| `intervals` | a proportion, its counts and its interval disagree                                       |                       |
+| `dataset`   | a file was edited, added, removed or renamed; `--manifest` names it                      | `--dataset NAME=PATH` |
+| `results`   | the per-item results changed                                                             | `--results`           |
+| `metrics`   | a value or kind doesn't follow from the results, or a scored metric was left out         | `--results`           |
+| `config`    | the config changed                                                                       | `--config`            |
+| `prompt`    | the prompt changed, or one is given where none was used                                  | `--prompt`            |
+| `model`     | the digest differs, or one is given where none was used                                  | `--model-sha256`      |
+| `code`      | the folder's git tree differs, or the run used uncommitted code (this needs no evidence) | `--code`              |
+| `commit`    | the attested commit is missing, or holds different code                                  | `--code`              |
+| `card`      | the published card differs from what the attestation says                                | `--card`              |
 
 Nothing in the statement is read until the signature holds.
 
 ## What to publish
 
-| file                                          | publish for private data? | holds                             |
-| --------------------------------------------- | ------------------------- | --------------------------------- |
-| `attestation.json`, `card.md`, the `.pub` key | yes                       | metrics, dataset size, hashes     |
-| `config.json`                                 | usually                   | the settings                      |
-| `manifest.json`                               | no                        | every file name and size          |
-| `results.jsonl`                               | no                        | per-item ranks and matching paths |
-| the private key                               | **never**                 |                                   |
+| file                                          | publish for private data? | holds                                                                                             |
+| --------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------- |
+| `attestation.json`, `card.md`, the `.pub` key | yes                       | metrics, dataset name and size, hashes, code folder path, commit, OS and tool versions, run times |
+| `config.json`                                 | usually                   | the settings                                                                                      |
+| `manifest.json`                               | no                        | every file name and size                                                                          |
+| `results.jsonl`                               | no                        | per-item ranks and matching paths                                                                 |
+| the private key                               | **never**                 |                                                                                                   |
 
-The dataset's name is published too, and defaults to the corpus folder's name. Set it with `--name`.
+The dataset's name defaults to the corpus folder's name. Set it with `--name`. The code path is the
+evaluated folder's path inside its repository, which can also be a private name.
 Hashes can confirm a guess, so read [what a published attestation gives
 away](docs/predicate.md#what-a-published-attestation-gives-away) first.
 
@@ -107,7 +109,7 @@ away](docs/predicate.md#what-a-published-attestation-gives-away) first.
 ```
 manifest.py    Merkle manifest of the dataset (RFC 6962 tree)
 evaluators/    lra.py runs `lra eval`, gets per-question ranks, and checks they add up to its totals
-metrics.py     values and Wilson intervals from per-item scores
+metrics.py     values, kinds and Wilson intervals from per-item scores
 code.py        git commit, folder tree, and whether it was clean
 statement.py   the in-toto statement and its shape
 dsse.py keys.py   ed25519 signing
@@ -116,8 +118,10 @@ verify.py card.py bundle.py cli.py
 
 [docs/predicate.md](docs/predicate.md) documents every field, and says which ones are only the signer's word.
 
-`run` refuses to go on when the code has uncommitted changes (`--allow-dirty` records them instead),
-when the dataset changes during the run, or when a PDF would be skipped for lack of `pdftotext`.
+`run` evaluates a fresh copy of the committed code, so ignored files and hidden local edits can't take
+part. It refuses to go on when the code has uncommitted changes, when the dataset changes during the
+run, or when lra would skip a file it can't read, such as a PDF without `pdftotext`. `--allow-dirty`
+runs and records uncommitted code instead, and `verify` then always fails the `code` check.
 `sign` refuses a bundle whose files contradict its statement.
 
 ## Limits
@@ -133,7 +137,7 @@ when the dataset changes during the run, or when a PDF would be skipped for lack
 `ci/run.sh` runs preflight, static (ruff, shellcheck), unit, example (verifies the committed
 attestation) and e2e. The e2e stage runs, signs and verifies with a throwaway key, compares its
 per-item results with the example's, then tampers with eight things and expects each to be refused.
-`--fast` leaves e2e out.
+`--fast` leaves e2e out. A stage that could not run everything is reported as `partial` or `skip`.
 
 ## Contributing
 

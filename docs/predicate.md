@@ -15,34 +15,39 @@ dataset, so this one is separate.
 
 ## Fields
 
+A value of `"none"` for `model` or `prompt` is **the signer's word only**: `verify` shows it as `says`,
+and fails if you supply a model or prompt anyway.
+
 "Checked with" is the evidence a verifier needs. Without it, `verify` reports the check as not done.
 
-| field                                            | meaning                                                                      | checked with                   |
-| ------------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------ |
-| `subject[0].digest.sha256`                       | hash of the per-item results                                                 | `--results`                    |
-| `predicate.dataset.merkleRoot`                   | root of the Merkle manifest (below)                                          | `--dataset`                    |
-| `predicate.dataset.fileCount`, `totalBytes`      | dataset size                                                                 | `--dataset`                    |
-| `predicate.dataset.algorithm`                    | always `rfc6962-sha256`                                                      | nothing                        |
-| `predicate.model`                                | `{name, sha256}`, or `"none"` when no model was used                         | `--model-sha256` (digest only) |
-| `predicate.prompt`                               | `{sha256}`, or `"none"`                                                      | `--prompt`                     |
-| `predicate.config.sha256`                        | hash of the config file's bytes                                              | `--config`                     |
-| `predicate.code.tree`                            | git tree of the evaluated folder; the same in a fork or an export            | `--code`                       |
-| `predicate.code.commit`, `path`                  | the commit, and the folder's path in that repository                         | `--code`, a clone that has it  |
-| `predicate.code.dirty`                           | true if the folder had uncommitted changes; the code check then always fails | nothing                        |
-| `predicate.metrics[]`                            | `{name, kind, value, trials}`; a proportion adds `successes` and `interval`  | `--results`, computed again    |
-| `predicate.metrics[].interval`                   | `{method: "wilson", confidence: 0.95, low, high}`                            | nothing, computed again        |
-| `predicate.results.count`                        | number of items                                                              | `--results`                    |
-| `predicate.evaluator`, `attestor`, `environment` | names and versions of the tools                                              | **the signer's word only**     |
-| `predicate.dataset.name`, `predicate.model.name` | labels for people                                                            | **the signer's word only**     |
-| `predicate.startedOn`, `finishedOn`              | the signer's clock, UTC                                                      | **the signer's word only**     |
+| field                                            | meaning                                                                      | checked with                         |
+| ------------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------ |
+| `subject[0].digest.sha256`                       | hash of the per-item results                                                 | `--results`                          |
+| `predicate.dataset.merkleRoot`                   | root of the Merkle manifest (below)                                          | `--dataset`                          |
+| `predicate.dataset.fileCount`, `totalBytes`      | dataset size                                                                 | `--dataset`                          |
+| `predicate.dataset.algorithm`                    | always `rfc6962-sha256`                                                      | nothing                              |
+| `predicate.model`                                | `{name, sha256}`, or `"none"` when no model was used                         | `--model-sha256` (digest only)       |
+| `predicate.prompt`                               | `{sha256}`, or `"none"`                                                      | `--prompt`                           |
+| `predicate.config.sha256`                        | hash of the config file's bytes                                              | `--config`                           |
+| `predicate.code.tree`                            | git tree of the evaluated folder; the same in a fork or an export            | `--code`                             |
+| `predicate.code.commit`, `path`                  | the commit, and the folder's path in that repository                         | `--code`, a clone that has it        |
+| `predicate.code.dirty`                           | true if the folder had uncommitted changes; the code check then always fails | nothing (false is the signer's word) |
+| `predicate.metrics[]`                            | `{name, kind, value, trials}`; a proportion adds `successes` and `interval`  | `--results`, computed again          |
+| `predicate.metrics[].interval`                   | `{method: "wilson", confidence: 0.95, low, high}`                            | nothing, computed again              |
+| `predicate.results.count`                        | number of items                                                              | `--results`                          |
+| `predicate.evaluator`, `attestor`, `environment` | names and versions of the tools                                              | **the signer's word only**           |
+| `predicate.dataset.name`, `predicate.model.name` | labels for people                                                            | **the signer's word only**           |
+| `predicate.startedOn`, `finishedOn`              | the signer's clock, UTC                                                      | **the signer's word only**           |
 
 `tests/test_verify.py` has a tampering test for each checked field. Another test fails if a new field
 is neither checked nor listed as the signer's word.
 
 ## Metrics
 
-A `proportion` has a score of 0 or 1 per item, and gets a 95% Wilson score interval. A `mean` is any
-other per-item average, such as MRR, and gets no interval. The interval treats items as independent
+The kind follows from the scores, and `verify --results` checks it, so a metric can't be relabelled to
+lose its interval. If every score is 0 or 1 it is a `proportion`, and gets a 95% Wilson score interval.
+Anything else, such as MRR, is a `mean` and gets no interval. (An MRR where every question is ranked
+first or missed is therefore a proportion.) The interval treats items as independent
 draws. Questions written by one person about one corpus are not that, so read it as a lower bound on
 the uncertainty.
 
@@ -51,8 +56,9 @@ metric can't be dropped quietly.
 
 ## Per-item results
 
-JSON Lines. Each line needs a unique `id` and `scores`, a map from metric name to number. Other keys
-are allowed, and are covered by the hash.
+JSON Lines. Each line needs a unique text `id` and `scores`, a map from metric name to number. Every item needs
+every score. Other keys are allowed, and are covered by the hash. A repeated JSON key is refused,
+because two readers could see different values.
 
 ## Merkle manifest
 
@@ -63,13 +69,16 @@ are allowed, and are covered by the hash.
   single file.
 - Leaves are sorted by the UTF-8 bytes of `path`. Inner nodes are `SHA-256(0x01 || left || right)`,
   split as in [RFC 6962](https://www.rfc-editor.org/rfc/rfc6962#section-2.1). An odd leaf is not duplicated.
-- Symlinks and empty datasets are refused.
+- Symlinks, empty datasets and folders that can't be read are refused.
 - Files and folders named `.DS_Store`, `.git`, `.lra` or `__pycache__` are left out. If an evaluator
   reads one of those, the attestation does not cover it.
 
 ## What a published attestation gives away
 
-The dataset's name, size and file count, the metrics, and hashes. A hash hides content only when the
+The dataset's name, size and file count, the metrics, and hashes. Also the evaluated folder's path
+inside its repository, the commit, the model's name, the operating system, the Python and tool versions,
+and when it ran. The card leaves out the path, the versions and the start time, but `attestation.json`
+has them all. A hash hides content only when the
 content is hard to guess. Anyone who already has the exact dataset can confirm that it is yours, and
 a small results file with few possible values could be found by trying them all. `manifest.json` holds
 file names, and `results.jsonl` holds per-item detail. For private data, publish neither.
