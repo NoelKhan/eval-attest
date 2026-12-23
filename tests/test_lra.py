@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from helpers import git
+from helpers import copy_lra, git
 
 from eval_attest.evaluators import EvaluatorError, lra
 from eval_attest.manifest import build
@@ -22,8 +22,7 @@ needs_lra = pytest.mark.skipif(
 def tool(tmp_path_factory):
     """A committed copy, so tests can dirty it and never touch the real folder."""
     repo = tmp_path_factory.mktemp("lra") / "repo"
-    skip = shutil.ignore_patterns(".venv", ".data", ".lra", "__pycache__")
-    shutil.copytree(LRA, repo / "lra", ignore=skip)
+    copy_lra(LRA, repo / "lra")
     git(repo, "init", "-q")
     git(repo, "add", "-A", "-f")
     git(repo, "commit", "-qm", "copy")

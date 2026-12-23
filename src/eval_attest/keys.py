@@ -11,7 +11,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-from . import canonical
+from . import canonical, code
 
 
 class KeyFileError(ValueError):
@@ -27,12 +27,16 @@ def key_id(public: Ed25519PublicKey) -> str:
 
 def _git_would_commit(path: Path) -> bool:
     def git(*args: str) -> int:
-        return subprocess.run(["git", "-C", str(path.parent), *args], capture_output=True).returncode
+        command = ["git", "-C", str(path.parent), *args]
+        return subprocess.run(command, capture_output=True, env=code.git_env()).returncode
 
     try:
-        return git("rev-parse", "--is-inside-work-tree") == 0 and git("check-ignore", "-q", str(path.resolve())) != 0
+        if git("rev-parse", "--is-inside-work-tree") == 0:
+            return git("check-ignore", "-q", str(path.resolve())) != 0
     except FileNotFoundError:
-        return False
+        pass
+    # git can't say: no repository, or one it refuses to read, such as another user's. That one could still add the key.
+    return any(os.path.lexists(folder / ".git") for folder in path.resolve().parents)
 
 
 def generate(path: Path) -> Path:
@@ -45,7 +49,9 @@ def generate(path: Path) -> Path:
     if not path.parent.is_dir():
         raise KeyFileError(f"no such folder: {path.parent}")
     if _git_would_commit(path):
-        raise KeyFileError(f"{path} is in a git work tree and not ignored; keep private keys where git can't add them")
+        raise KeyFileError(
+            f"{path} is in a git work tree and not known to be ignored; keep private keys where git can't add them"
+        )
     private = Ed25519PrivateKey.generate()
     pem = private.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()

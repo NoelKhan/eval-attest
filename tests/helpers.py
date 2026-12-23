@@ -1,5 +1,6 @@
 """A small signed evaluation built from scratch, with every kind of evidence next to it."""
 
+import shutil
 import subprocess
 from types import SimpleNamespace
 
@@ -13,6 +14,10 @@ def git(cwd, *args):
     ident = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
     out = subprocess.run(["git", *ident, "-C", str(cwd), *args], check=True, capture_output=True, text=True)
     return out.stdout.strip()
+
+
+def copy_lra(source, dest):
+    shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".git", ".venv", ".data", ".lra", "__pycache__"))
 
 
 def build_template(tmp):

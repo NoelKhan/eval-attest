@@ -3,15 +3,21 @@
 import copy
 import json
 import os
+import shutil
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import pytest
-from helpers import sign
+from helpers import copy_lra, git, sign
+from test_lra import LRA, needs_lra, tool  # noqa: F401  (fixture)
 from test_verify import detail, evidence, failed
 
-from eval_attest import bundle, keys
+from eval_attest import bundle, code, keys
 from eval_attest.card import render
 from eval_attest.cli import main
+from eval_attest.evaluators import EvaluatorError, lra
 from eval_attest.manifest import build, root_of
 from eval_attest.verify import Evidence, verify
 
@@ -203,3 +209,214 @@ def test_sign_refuses_a_bundle_whose_manifest_is_null(ev):
     (ev.tmp / "manifest.json").write_text("null")
     with pytest.raises(bundle.BundleError, match="manifest"):
         bundle.sign(ev.tmp, ev.private)
+
+
+# -- the code that runs is the code that is attested ---------------------------------
+
+
+def exported(ev, tmp_path):
+    assert code.describe(ev.tool)["dirty"] is False, "git must see nothing wrong"
+    return code.export(ev.tool, tmp_path / "copy")
+
+
+def commit_all(ev):
+    git(ev.repo, "add", "-A")
+    git(ev.repo, "commit", "-qm", "more")
+
+
+def test_a_git_filter_cannot_change_the_exported_code(ev, tmp_path):
+    (ev.repo / ".git" / "info").mkdir(exist_ok=True)
+    (ev.repo / ".git" / "info" / "attributes").write_text("*.py filter=local\n")
+    git(ev.repo, "config", "filter.local.smudge", "sed s/eval/edited/")
+    git(ev.repo, "config", "filter.local.clean", "sed s/edited/eval/")
+    (ev.tool / "eval.py").unlink()
+    git(ev.repo, "checkout", "--", ".")
+    assert "edited" in (ev.tool / "eval.py").read_text()
+    assert (exported(ev, tmp_path) / "eval.py").read_text() == "print('eval')\n"
+
+
+@pytest.mark.parametrize("attribute", ["ident", "text eol=crlf", "working-tree-encoding=UTF-16"])
+def test_no_git_attribute_changes_the_exported_bytes(ev, tmp_path, attribute):
+    (ev.tool / "eval.py").write_text("# $Id$\nprint('eval')\n")
+    (ev.tool / ".gitattributes").write_text("eval.py export-ignore\n")
+    commit_all(ev)
+    (ev.repo / ".git" / "info").mkdir(exist_ok=True)
+    (ev.repo / ".git" / "info" / "attributes").write_text(f"*.py {attribute}\n")
+    copy = code.export(ev.tool, tmp_path / "copy")
+    assert (copy / "eval.py").read_bytes() == b"# $Id$\nprint('eval')\n"
+
+
+def test_a_replace_ref_cannot_change_the_exported_code(ev, tmp_path):
+    (ev.tmp / "edited.py").write_text("print('edited')\n")
+    edited = git(ev.repo, "hash-object", "-w", str(ev.tmp / "edited.py"))
+    git(ev.repo, "replace", git(ev.repo, "rev-parse", "HEAD:tool/eval.py"), edited)
+    assert (exported(ev, tmp_path) / "eval.py").read_text() == "print('eval')\n"
+
+
+@pytest.mark.parametrize("target", ["{outside}", "../../outside", "../shared", "loop/../../.."], ids=str)
+def test_a_link_that_leaves_the_evaluated_folder_is_refused(ev, tmp_path, target):
+    outside = ev.tmp / "outside"
+    for folder in (outside, ev.repo / "shared"):
+        folder.mkdir()
+        (folder / "mod.py").write_text("x")
+    (ev.tool / "loop").symlink_to(".")
+    (ev.tool / "src").symlink_to(target.format(outside=outside))
+    commit_all(ev)
+    with pytest.raises(code.CodeError, match="src"):
+        exported(ev, tmp_path)
+
+
+def test_links_inside_the_folder_and_executable_files_are_kept(ev, tmp_path):
+    (ev.tool / "pkg").mkdir()
+    (ev.tool / "pkg" / "run é.sh").write_bytes(b"#!/bin/sh\r\n\xff\n\n")
+    (ev.tool / "pkg" / "run é.sh").chmod(0o755)
+    (ev.tool / "pkg" / "again").symlink_to("../eval.py")
+    (ev.tool / "empty").write_bytes(b"")
+    commit_all(ev)
+    copy = exported(ev, tmp_path)
+    assert (copy / "pkg" / "run é.sh").read_bytes() == b"#!/bin/sh\r\n\xff\n\n"
+    assert os.access(copy / "pkg" / "run é.sh", os.X_OK) and not os.access(copy / "eval.py", os.X_OK)
+    assert os.readlink(copy / "pkg" / "again") == "../eval.py"
+    assert (copy / "empty").read_bytes() == b""
+
+
+def test_a_submodule_in_the_evaluated_folder_is_refused(ev, tmp_path):
+    head = git(ev.repo, "rev-parse", "HEAD")
+    git(ev.repo, "update-index", "--add", "--cacheinfo", f"160000,{head},tool/sub")
+    git(ev.repo, "commit", "-qm", "submodule")
+    with pytest.raises(code.CodeError, match="submodule"):
+        code.export(ev.tool, tmp_path / "copy")
+
+
+def test_a_tree_with_a_path_outside_the_folder_is_refused(ev, tmp_path):
+    """git add refuses such names, but a tree object can hold them."""
+    blob = bytes.fromhex(git(ev.repo, "rev-parse", "HEAD:tool/eval.py"))
+
+    def tree(name, mode, oid):
+        raw = subprocess.run(
+            ["git", "-C", str(ev.repo), "hash-object", "-t", "tree", "-w", "--stdin", "--literally"],
+            input=mode + b" " + name + b"\0" + oid,
+            capture_output=True,
+            check=True,
+        ).stdout
+        return bytes.fromhex(raw.decode().strip())
+
+    root = tree(b"tool", b"40000", tree(b"..", b"40000", tree(b"evil.py", b"100644", blob)))
+    git(ev.repo, "update-ref", "HEAD", git(ev.repo, "commit-tree", root.hex(), "-m", "evil"))
+    with pytest.raises(code.CodeError, match="evil"):
+        code.export(ev.tool, tmp_path / "a" / "copy")
+    assert not (tmp_path / "a" / "evil.py").exists()
+
+
+# -- what lra searches is what the manifest lists ------------------------------------
+
+
+@pytest.fixture
+def small(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "a.md").write_text("The frost alarm rings at 3 degrees.\n")
+    (tmp_path / "cases.jsonl").write_text('{"q": "frost alarm", "expect": ["a.md"]}\n')
+    return {"corpus": corpus, "cases": tmp_path / "cases.jsonl"}
+
+
+BLANK_PDF = (
+    b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+    b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 99 99]>>endobj\ntrailer<</Root 1 0 R>>\n"
+)
+
+
+@needs_lra
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("b.md", "The heater starts at 1 degree.\n".encode("utf-16")),
+        ("b.md", b"The heater starts at 1 degree.\n" * 80000),
+        ("b.pdf", BLANK_PDF),
+    ],
+    ids=["utf-16", "too-big", "pdf-without-text"],
+)
+def test_a_file_lra_drops_without_a_word_stops_the_run(tool, small, name, content):  # noqa: F811
+    (small["corpus"] / name).write_bytes(content)
+    with pytest.raises(EvaluatorError, match=name):
+        lra.evaluate(tool, **small)
+
+
+@needs_lra
+def test_an_empty_file_does_not_stop_the_run(tool, small):  # noqa: F811
+    (small["corpus"] / "empty.md").write_text("\n")
+    assert lra.evaluate(tool, **small).items[0]["rank"] == 1
+
+
+@needs_lra
+def test_temporary_files_inside_the_dataset_are_refused(tool, small, tmp_path, monkeypatch, capsys):  # noqa: F811
+    """lra would index the exported code and score it as part of the corpus."""
+    inside = small["corpus"] / "tmp"
+    inside.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(inside))
+    args = [f"--{name}={path}" for name, path in small.items()]
+    assert main(["run", "lra-bm25", "--lra", str(tool), "--out", str(tmp_path / "out"), *args]) == 2
+    assert "TMPDIR" in capsys.readouterr().err
+
+
+# -- keys ----------------------------------------------------------------------------
+
+
+def test_keygen_looks_at_the_repository_that_holds_the_key(ev, monkeypatch):
+    """A git hook can export a GIT_DIR of another repository, which may ignore every key."""
+    other = ev.tmp / "other"
+    git(ev.tmp, "init", "-q", str(other))
+    (other / ".git" / "info").mkdir(exist_ok=True)
+    (other / ".git" / "info" / "exclude").write_text("*\n")
+    for value in (other / ".git", "/nonexistent"):
+        monkeypatch.setenv("GIT_DIR", str(value))
+        with pytest.raises(keys.KeyFileError, match="git"):
+            keys.generate(ev.repo / "new.key")
+    assert not (ev.repo / "new.key").exists()
+
+
+@pytest.mark.parametrize(("name", "content"), [("config", "[broken\n"), ("HEAD", None)])
+def test_keygen_refuses_when_git_cannot_say(ev, name, content):
+    """As when git calls the owner dubious: the repository is there, and may add the key later."""
+    broken = ev.repo / ".git" / name
+    broken.write_text(content) if content else broken.unlink()
+    with pytest.raises(keys.KeyFileError, match="git"):
+        keys.generate(ev.repo / "new.key")
+    assert not (ev.repo / "new.key").exists()
+
+
+def test_keygen_without_git_still_sees_the_repository(ev, monkeypatch):
+    monkeypatch.setenv("PATH", str(ev.data))
+    with pytest.raises(keys.KeyFileError, match="git"):
+        keys.generate(ev.repo / "new.key")
+    keys.generate(ev.tmp / "fine.key")
+
+
+# -- the project's own scripts never write to the caller's files -----------------------
+
+
+def test_the_lra_copy_shares_nothing_with_a_linked_worktree(tmp_path):
+    """There .git is a file naming the real repository, so a copy of it would share its index."""
+    source = tmp_path / "wt"
+    (source / "src").mkdir(parents=True)
+    (source / "src" / "a.py").write_text("x")
+    (source / ".git").write_text("gitdir: /somewhere/.git/worktrees/wt\n")
+    copy_lra(source, tmp_path / "copy")
+    assert os.listdir(tmp_path / "copy") == ["src"]
+
+
+@needs_lra
+def test_e2e_does_not_write_through_a_linked_folder(tmp_path):
+    """Its tampering must land in its own copy, not in data that `examples` or `src` links to."""
+    linked, real = tmp_path / "linked", tmp_path / "real"
+    linked.mkdir()
+    for name in ("src", "examples"):
+        shutil.copytree(LRA / name, real / name, ignore=shutil.ignore_patterns("__pycache__", ".lra"))
+        (linked / name).symlink_to(real / name)
+    before = build({"real": real})
+    here = Path(__file__).resolve().parents[1]
+    done = subprocess.run(
+        ["bash", "ci/e2e.sh", sys.executable, str(tmp_path / "out"), str(linked)], cwd=here, capture_output=True
+    )
+    assert build({"real": real}) == before
+    assert done.returncode == 0, done.stdout.decode()

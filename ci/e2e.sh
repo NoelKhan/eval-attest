@@ -15,7 +15,10 @@ fail() { echo "FAIL: $*"; exit 1; }
 EA() { "$PY" -m eval_attest "$@"; }
 
 # Work on a committed copy, so uncommitted work in the sibling folder does not matter.
-mkdir "$W/repo" && cp -R "$LRA/src" "$LRA/examples" "$W/repo/" && find "$W/repo" -name .lra -prune -exec rm -rf {} +
+# -L copies what a link points at: the tampering below must not write through one into the caller's files.
+mkdir "$W/repo" || fail "mkdir"
+cp -RL "$LRA/src" "$LRA/examples" "$W/repo/" || fail "copy"
+find "$W/repo" -name .lra -prune -exec rm -rf {} +
 g() { git -C "$W/repo" -c user.name=ci -c user.email=ci@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
 { g init -q && g add -A -f && g commit -qm snapshot; } || fail "git"
 

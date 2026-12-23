@@ -32,14 +32,19 @@ from pathlib import Path
 from local_repo_assistant import __version__
 from local_repo_assistant.cli import Session
 from local_repo_assistant.evaluate import load_cases, run
+from local_repo_assistant.loader import iter_files
 root, index, cases, k, source = sys.argv[1:]
 session = Session(argparse.Namespace(root=root, index=index))
 if session.index.embed_model:
     raise SystemExit("the index holds embeddings; expected BM25 only")
 if not Path(sys.modules["local_repo_assistant"].__file__).resolve().is_relative_to(Path(source).resolve()):
     raise SystemExit("another local_repo_assistant was imported")
+searched = {row[0] for row in session.index.db.execute("SELECT DISTINCT path FROM chunks")}
+base = Path(root).resolve()
+dropped = [p for p in iter_files(base) if p.relative_to(base).as_posix() not in searched and p.read_bytes().strip()]
 found = run(load_cases(Path(cases)), lambda q, n: [h.chunk for h in session.search(q, n)], int(k))
 print(json.dumps({"version": __version__, "sqlite": sqlite3.sqlite_version,
+                  "dropped": [p.relative_to(base).as_posix() for p in dropped],
                   "items": [{"rank": r.rank, "top": r.top} for r in found]}))
 """
 
@@ -94,7 +99,9 @@ def evaluate(
     pdftotext = _pdftotext(parts["corpus"])
     with tempfile.TemporaryDirectory(prefix="eval-attest-") as tmp:
         work = Path(tmp).resolve()
-        index = str(work / "index.sqlite")  # never inside the dataset
+        if work.is_relative_to(parts["corpus"]):  # lra would score the index and the exported code as documents
+            raise EvaluatorError(f"temporary files would go inside the corpus, to {work}; set TMPDIR to another folder")
+        index = str(work / "index.sqlite")
         cli = ["-m", "local_repo_assistant.cli"]
         log = _python(source, [*cli, "index", root, "--index", index, "--lexical-only"], work).stderr
         if "; skipped " in log:
@@ -102,6 +109,8 @@ def evaluate(
         where = ["eval", "-C", root, "--index", index, "--no-update", "-k", str(k), "--json", questions]
         reported = json.loads(_python(source, [*cli, *where], work).stdout)
         raw = json.loads(_python(source, ["-c", PER_ITEM, root, index, questions, str(k), str(source)], work).stdout)
+    if raw["dropped"]:  # too big, binary, UTF-16, or a PDF without text: lra leaves these out and logs nothing
+        raise EvaluatorError(f"lra leaves out part of the corpus: {', '.join(raw['dropped'][:5])}")
     cutoffs = sorted({c for c in (1, 3, k) if c <= k})  # lra also prints hit@3 for k=1, from one passage
     items = [
         {
