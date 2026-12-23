@@ -42,11 +42,22 @@ and fails if you supply a model or prompt anyway.
 `tests/test_verify.py` has a tampering test for each checked field. Another test fails if a new field
 is neither checked nor listed as the signer's word.
 
+Unknown extra fields are allowed, as in-toto asks, and nothing checks them. `verify` does not mention
+them, so treat any field that is not in this table as the signer's word only.
+
+### Names
+
+Every name and version, and both times, must be printable text with no invisible characters and no
+leading, trailing or repeated spaces. The `statement` check fails otherwise, because two different
+names could look the same, or a name could send control codes to a terminal. Two metrics can't share a
+name, even if they encode an accented letter differently. Lookalike letters from different alphabets are not detected.
+
 ## Metrics
 
 The kind follows from the scores, and `verify --results` checks it, so a metric can't be relabelled to
 lose its interval. If every score is 0 or 1 it is a `proportion`, and gets a 95% Wilson score interval.
-Anything else, such as MRR, is a `mean` and gets no interval. (An MRR where every question is ranked
+Anything else, such as MRR, is a `mean` and gets no interval. A statement that gives a mean `successes`
+or an `interval` is refused. (An MRR where every question is ranked
 first or missed is therefore a proportion.) The interval treats items as independent
 draws. Questions written by one person about one corpus are not that, so read it as a lower bound on
 the uncertainty.
@@ -69,9 +80,21 @@ because two readers could see different values.
   single file.
 - Leaves are sorted by the UTF-8 bytes of `path`. Inner nodes are `SHA-256(0x01 || left || right)`,
   split as in [RFC 6962](https://www.rfc-editor.org/rfc/rfc6962#section-2.1). An odd leaf is not duplicated.
+- A manifest file is `{algorithm, root, fileCount, totalBytes, files}`. One given to `verify` or `sign`
+  must agree with itself: the first four are recomputed from `files`. Each entry needs a text `path`, a
+  lower-case hex `sha256` and a whole `size`, and no path may be listed twice.
 - Symlinks, empty datasets and folders that can't be read are refused.
 - Files and folders named `.DS_Store`, `.git`, `.lra` or `__pycache__` are left out. If an evaluator
   reads one of those, the attestation does not cover it.
+- The reverse also happens: the manifest covers every other file, including ones the evaluator never
+  reads, such as file types lra does not search.
+
+## Code
+
+`tree` is what git stores, not what a checkout shows: filters, line-ending rules and replace refs are
+ignored. `run` evaluates exactly those bytes, and refuses a tree with submodules or with links that
+leave the folder, because it does not hold their content. `verify --code` compares git trees. It does
+not look for submodules or links, so check for those when you review someone else's attested code.
 
 ## What a published attestation gives away
 

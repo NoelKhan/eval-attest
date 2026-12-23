@@ -71,21 +71,21 @@ word: nobody can confirm "no model was used"). The last lines list the last two 
 0 when nothing failed, 1 when something did, and 2 for bad usage or unreadable input. `--strict` also
 fails when a check could not run. It accepts `says`.
 
-| check       | fails when                                                                               | needs                 |
-| ----------- | ---------------------------------------------------------------------------------------- | --------------------- |
-| `key`       | another key signed it, going by its key id                                               | `--key`               |
-| `signature` | any byte of the statement or the signature changed                                       |                       |
-| `statement` | it is not a valid eval-result statement                                                  |                       |
-| `intervals` | a proportion, its counts and its interval disagree                                       |                       |
-| `dataset`   | a file was edited, added, removed or renamed; `--manifest` names it                      | `--dataset NAME=PATH` |
-| `results`   | the per-item results changed                                                             | `--results`           |
-| `metrics`   | a value or kind doesn't follow from the results, or a scored metric was left out         | `--results`           |
-| `config`    | the config changed                                                                       | `--config`            |
-| `prompt`    | the prompt changed, or one is given where none was used                                  | `--prompt`            |
-| `model`     | the digest differs, or one is given where none was used                                  | `--model-sha256`      |
-| `code`      | the folder's git tree differs, or the run used uncommitted code (this needs no evidence) | `--code`              |
-| `commit`    | the attested commit is missing, or holds different code                                  | `--code`              |
-| `card`      | the published card differs from what the attestation says                                | `--card`              |
+| check       | fails when                                                                                                                  | needs                 |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `key`       | another key signed it, going by its key id                                                                                  | `--key`               |
+| `signature` | any byte of the statement or the signature changed                                                                          |                       |
+| `statement` | it is not a valid eval-result statement, or a name in it holds invisible or control characters                              |                       |
+| `intervals` | a proportion, its counts and its interval disagree                                                                          |                       |
+| `dataset`   | a file was edited, added, removed or renamed (`--manifest` names it), or the manifest contradicts itself or the signed root | `--dataset NAME=PATH` |
+| `results`   | the per-item results changed                                                                                                | `--results`           |
+| `metrics`   | a value or kind doesn't follow from the results, or a scored metric was left out                                            | `--results`           |
+| `config`    | the config changed                                                                                                          | `--config`            |
+| `prompt`    | the prompt changed, or one is given where none was used                                                                     | `--prompt`            |
+| `model`     | the digest differs, or one is given where none was used                                                                     | `--model-sha256`      |
+| `code`      | the folder's git tree differs, or the run used uncommitted code (this needs no evidence)                                    | `--code`              |
+| `commit`    | the attested commit is missing, or holds different code                                                                     | `--code`              |
+| `card`      | the published card differs from what the attestation says, in anything but Windows line endings                             | `--card`              |
 
 Nothing in the statement is read until the signature holds.
 
@@ -118,16 +118,30 @@ verify.py card.py bundle.py cli.py
 
 [docs/predicate.md](docs/predicate.md) documents every field, and says which ones are only the signer's word.
 
-`run` evaluates a fresh copy of the committed code, so ignored files and hidden local edits can't take
-part. It refuses to go on when the code has uncommitted changes, when the dataset changes during the
-run, or when lra would skip a file it can't read, such as a PDF without `pdftotext`. `--allow-dirty`
-runs and records uncommitted code instead, and `verify` then always fails the `code` check.
-`sign` refuses a bundle whose files contradict its statement.
+`run` evaluates a fresh copy of the committed code, written byte for byte from git's stored objects.
+Ignored files, hidden local edits, git filters, line-ending rules and replace refs can't take part.
+It refuses to go on when:
+
+- the code has uncommitted changes. `--allow-dirty` runs and records them instead, and `verify` then
+  always fails the `code` check;
+- the evaluated folder has a submodule, or a link to something outside it: the attested tree does not
+  hold those files;
+- the dataset or the code changes during the run;
+- lra would leave out a file that it should search: one it can't read, one over 1 MB, a binary or
+  UTF-16 file, or a PDF without text or without `pdftotext`;
+- the folder for temporary files (`TMPDIR`) is inside the corpus, where lra would search it too.
+
+`sign` refuses a bundle whose files contradict its statement. `keygen` refuses to write a key where git
+could add it: in a repository that does not ignore it, or one that git can't read.
 
 ## Limits
 
 - One evaluator so far. The predicate supports models and prompts, but no evaluator uses them yet, so
   those checks are only covered by tests on a toy evaluation.
+- lra searches only some file types, and skips some folders. Such files in the corpus are hashed and
+  counted, but never searched, and `run` does not say so.
+- Names that hold invisible characters are refused, but lookalike letters from another
+  alphabet are not noticed.
 - Private keys are stored unencrypted, with mode 600. There is no revocation or expiry.
 - The model is bound by a digest you supply. Nothing checks that the digest was the model that ran.
 - Per-item results can change with the poppler or SQLite version. The statement records both.
