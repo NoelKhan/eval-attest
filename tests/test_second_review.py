@@ -108,6 +108,19 @@ def test_ordinary_labels_are_fine(ev, label):
     assert failed(verify(env, ev.public, Evidence())) == []
 
 
+def test_two_metric_names_that_look_the_same_are_refused(ev):
+    """An e with an accent can be one character or two, and both show as the same label."""
+
+    def rename(p):
+        p["metrics"][0].update(name="caf\u00e9")
+        p["metrics"][1].update(name="cafe\u0301")
+
+    _, env = signed_with(ev, rename)
+    checks = verify(env, ev.public, Evidence())
+    assert failed(checks) == ["statement"]
+    assert "share a name" in detail(checks, "statement")
+
+
 def test_the_card_itself_escapes_terminal_codes(ev):
     st, _ = signed_with(ev, lambda p: p["dataset"].update(name="toy\x1bc\x9b2J\x08"))
     assert all(c.isprintable() for c in render(st, keys.key_id(ev.public)).replace("\n", ""))
@@ -357,6 +370,18 @@ def test_temporary_files_inside_the_dataset_are_refused(tool, small, tmp_path, m
     args = [f"--{name}={path}" for name, path in small.items()]
     assert main(["run", "lra-bm25", "--lra", str(tool), "--out", str(tmp_path / "out"), *args]) == 2
     assert "TMPDIR" in capsys.readouterr().err
+
+
+@needs_lra
+def test_temporary_files_inside_the_dataset_are_found_under_another_spelling(tool, small, monkeypatch):  # noqa: F811
+    """Where case is ignored, as on most Macs, two different paths can be one folder."""
+    (small["corpus"] / "tmp").mkdir()
+    other = small["corpus"].with_name("CORPUS") / "tmp"
+    if not other.exists():
+        pytest.skip("this disk tells upper case from lower case")
+    monkeypatch.setattr(tempfile, "tempdir", str(other))
+    with pytest.raises(EvaluatorError, match="TMPDIR"):
+        lra.evaluate(tool, **small)
 
 
 # -- keys ----------------------------------------------------------------------------

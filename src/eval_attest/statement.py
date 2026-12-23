@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
@@ -191,6 +192,7 @@ def problems(statement: Any) -> list[str]:
                 f"{where}.{field} is only for a proportion" for field in ("successes", "interval") if field in metric
             ]
         names.append(metric.get("name") if isinstance(metric, dict) else None)
-    if not found and len(set(names)) != len(names):
+    # One accented letter can be written as one character or two, and both look the same on the card.
+    if not found and len({unicodedata.normalize("NFC", name) for name in names}) != len(names):
         found.append("two metrics share a name")
     return found

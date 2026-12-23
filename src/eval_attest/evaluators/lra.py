@@ -99,7 +99,9 @@ def evaluate(
     pdftotext = _pdftotext(parts["corpus"])
     with tempfile.TemporaryDirectory(prefix="eval-attest-") as tmp:
         work = Path(tmp).resolve()
-        if work.is_relative_to(parts["corpus"]):  # lra would score the index and the exported code as documents
+        # lra would score the index and the exported code as documents. Not a comparison of path
+        # names: where case is ignored, one folder has many.
+        if any(parts["corpus"].samefile(folder) for folder in work.parents):
             raise EvaluatorError(f"temporary files would go inside the corpus, to {work}; set TMPDIR to another folder")
         index = str(work / "index.sqlite")
         cli = ["-m", "local_repo_assistant.cli"]
