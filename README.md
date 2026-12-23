@@ -143,6 +143,9 @@ could add it: in a repository that does not ignore it, or one that git can't rea
 - Names that hold invisible characters are refused, but lookalike letters from another
   alphabet are not noticed.
 - Private keys are stored unencrypted, with mode 600. There is no revocation or expiry.
+- `keygen` asks the repository around the key's folder whether git could add the key. It can't see a
+  repository kept somewhere else that tracks that folder, such as a dotfiles repository whose work tree
+  is your home folder. If you have one, keep the key out of what it tracks.
 - The model is bound by a digest you supply. Nothing checks that the digest was the model that ran.
 - Per-item results can change with the poppler or SQLite version. The statement records both.
 
