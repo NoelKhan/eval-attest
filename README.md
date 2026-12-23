@@ -127,7 +127,7 @@ It refuses to go on when:
 - the evaluated folder has a submodule, or a link to something outside it: the attested tree does not
   hold those files;
 - the dataset or the code changes during the run;
-- lra would leave out a file that it should search: one it can't read, one over 1 MB, a binary or
+- lra would leave out a file that it should search: one it can't read, one over 1 MB (20 MB for a PDF), a binary or
   UTF-16 file, or a PDF without text or without `pdftotext`;
 - the folder for temporary files (`TMPDIR`) is inside the corpus, where lra would search it too.
 
