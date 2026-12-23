@@ -410,8 +410,24 @@ def test_keygen_refuses_when_git_cannot_say(ev, name, content):
     assert not (ev.repo / "new.key").exists()
 
 
+def test_keygen_does_not_take_an_outer_repositorys_word(ev):
+    """Git passes over a repository it can't recognise, and answers for the one around it."""
+    git(ev.tmp, "init", "-q", "outer")
+    (ev.tmp / "outer" / ".git" / "info").mkdir(exist_ok=True)
+    (ev.tmp / "outer" / ".git" / "info" / "exclude").write_text("*\n")
+    keys.generate(ev.tmp / "outer" / "ignored.key")
+    inner = ev.tmp / "outer" / "inner"
+    (inner / ".git").mkdir(parents=True)
+    with pytest.raises(keys.KeyFileError, match="git"):
+        keys.generate(inner / "new.key")
+    assert not (inner / "new.key").exists()
+
+
 def test_keygen_without_git_still_sees_the_repository(ev, monkeypatch):
     monkeypatch.setenv("PATH", str(ev.data))
+    # The temporary folder can itself be inside a repository, as in this monorepo's pre-push check.
+    exists, here = os.path.lexists, ev.tmp.resolve()
+    monkeypatch.setattr(os.path, "lexists", lambda p: Path(p).is_relative_to(here) and exists(p))
     with pytest.raises(keys.KeyFileError, match="git"):
         keys.generate(ev.repo / "new.key")
     keys.generate(ev.tmp / "fine.key")

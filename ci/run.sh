@@ -57,14 +57,15 @@ stage_static() {
   if command -v shellcheck >/dev/null; then shellcheck ci/*.sh; else echo "PARTIAL: shellcheck not installed"; fi
 }
 
-# Three parts side by side: together they take as long as the slowest one.
+# Four parts side by side: together they take as long as the slowest one.
 stage_unit() {
-  local rc=0 part pids=() a=tests/test_verify.py b=tests/test_review_findings.py
+  local rc=0 part pids=() a=tests/test_verify.py b=tests/test_review_findings.py c=tests/test_second_review.py
   "$PY" -m pytest -q -p no:cacheprovider -rs "$a" >"$OUT/unit-1.log" 2>&1 & pids+=($!)
   "$PY" -m pytest -q -p no:cacheprovider -rs "$b" >"$OUT/unit-2.log" 2>&1 & pids+=($!)
-  "$PY" -m pytest -q -p no:cacheprovider -rs --ignore "$a" --ignore "$b" >"$OUT/unit-3.log" 2>&1 & pids+=($!)
+  "$PY" -m pytest -q -p no:cacheprovider -rs "$c" >"$OUT/unit-3.log" 2>&1 & pids+=($!)
+  "$PY" -m pytest -q -p no:cacheprovider -rs --ignore "$a" --ignore "$b" --ignore "$c" >"$OUT/unit-4.log" 2>&1 & pids+=($!)
   for part in "${pids[@]}"; do wait "$part" || rc=1; done
-  cat "$OUT"/unit-[123].log
+  cat "$OUT"/unit-[1234].log
   if [ -z "${EVAL_ATTEST_LRA_DIR:-}" ] || ! command -v pdftotext >/dev/null; then
     echo "PARTIAL: the lra tests need local-repo-assistant and pdftotext"
   fi

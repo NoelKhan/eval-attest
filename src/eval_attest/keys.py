@@ -26,17 +26,25 @@ def key_id(public: Ed25519PublicKey) -> str:
 
 
 def _git_would_commit(path: Path) -> bool:
-    def git(*args: str) -> int:
+    holder = next((folder for folder in path.resolve().parents if os.path.lexists(folder / ".git")), None)
+
+    def git(*args: str) -> subprocess.CompletedProcess[bytes]:
         command = ["git", "-C", str(path.parent), *args]
-        return subprocess.run(command, capture_output=True, env=code.git_env()).returncode
+        return subprocess.run(command, capture_output=True, env=code.git_env())
 
     try:
-        if git("rev-parse", "--is-inside-work-tree") == 0:
-            return git("check-ignore", "-q", str(path.resolve())) != 0
+        top = git("rev-parse", "--show-toplevel")
+        if top.returncode == 0:
+            # Git passes over a repository it can't recognise and answers for one further out: not the one to ask.
+            asked = Path(os.fsdecode(top.stdout.removesuffix(b"\n")))
+            nearest = holder is not None and asked.samefile(holder)
+            return not nearest or git("check-ignore", "-q", str(path.resolve())).returncode != 0
+        if git("rev-parse", "--git-dir").returncode == 0:
+            return True  # inside a .git folder or a bare repository
     except FileNotFoundError:
         pass
     # git can't say: no repository, or one it refuses to read, such as another user's. That one could still add the key.
-    return any(os.path.lexists(folder / ".git") for folder in path.resolve().parents)
+    return holder is not None
 
 
 def generate(path: Path) -> Path:
