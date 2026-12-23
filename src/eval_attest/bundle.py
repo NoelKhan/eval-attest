@@ -102,7 +102,10 @@ def sign(folder: Path, private: Ed25519PrivateKey) -> tuple[Path, list[Check]]:
     envelope = dsse.sign(canonical.dumps(statement), private)
     evidence = Evidence(results=folder / "results.jsonl", config=folder / "config.json")
     if (folder / "manifest.json").is_file():
-        evidence.manifest = canonical.loads((folder / "manifest.json").read_bytes())
+        listing = canonical.loads((folder / "manifest.json").read_bytes())
+        if not isinstance(listing, dict):
+            raise BundleError(f"manifest.json in {folder} is not a manifest")
+        evidence.manifest = listing
     failures = contradictions(verify(envelope, private.public_key(), evidence))
     path = folder / "attestation.json"
     if not failures:

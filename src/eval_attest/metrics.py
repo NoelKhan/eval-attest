@@ -70,5 +70,9 @@ def compute(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             counts = {"value": k / n, "successes": k, "trials": n, "interval": interval}
             out.append({"name": name, "kind": "proportion", **counts})
         else:
-            out.append({"name": name, "kind": "mean", "value": math.fsum(scores) / n, "trials": n})
+            try:
+                total = math.fsum(scores)
+            except OverflowError:
+                raise MetricError(f"the scores for {name} are too large to add up") from None
+            out.append({"name": name, "kind": "mean", "value": total / n, "trials": n})
     return out

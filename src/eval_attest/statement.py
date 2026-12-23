@@ -92,6 +92,17 @@ def build_statement(
     }
 
 
+# Characters that Python calls printable but that show nothing, so two labels could look the same.
+_INVISIBLE = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
+
+
+def _label(v: Any) -> bool:
+    """Text for people that shows as what it is: no control or invisible characters, no stray spaces."""
+    return isinstance(v, str) and v.isprintable() and not _INVISIBLE.search(v) and v == " ".join(v.split())
+
+
 def _is(kind: type) -> Any:
     return lambda v: isinstance(v, kind)
 
@@ -119,7 +130,7 @@ _INTERVAL = {
     "high": metrics.is_number,
 }
 _METRIC = {
-    "name": _is(str),
+    "name": _label,
     "kind": lambda v: v in ("proportion", "mean"),
     "value": metrics.is_number,
     "trials": _count,
@@ -128,24 +139,24 @@ _SHAPE = {
     "_type": _equals(STATEMENT_TYPE),
     "predicateType": _equals(PREDICATE_TYPE),
     "predicate": {
-        "evaluator": {"name": _is(str), "version": _is(str)},
-        "attestor": {"name": _is(str), "version": _is(str)},
+        "evaluator": {"name": _label, "version": _label},
+        "attestor": {"name": _label, "version": _label},
         "dataset": {
-            "name": _is(str),
+            "name": _label,
             "algorithm": _equals(ALGORITHM),
             "merkleRoot": _hex(64),
             "fileCount": _count,
             "totalBytes": _count,
         },
-        "model": _none_or({"name": _is(str), "sha256": _hex(64)}),
+        "model": _none_or({"name": _label, "sha256": _hex(64)}),
         "prompt": _none_or({"sha256": _hex(64)}),
         "config": {"sha256": _hex(64)},
         "code": {"commit": _hex(40), "tree": _hex(40), "path": _is(str), "dirty": _is(bool)},
         "metrics": lambda v: isinstance(v, list) and len(v) > 0,
         "results": {"count": _count},
         "environment": _is(dict),
-        "startedOn": _is(str),
-        "finishedOn": _is(str),
+        "startedOn": _label,
+        "finishedOn": _label,
     },
 }
 
@@ -174,6 +185,11 @@ def problems(statement: Any) -> list[str]:
         if isinstance(metric, dict) and metric.get("kind") == "proportion":
             shape |= {"successes": _count, "interval": _INTERVAL}
         found += _problems(metric, shape, where)
+        if isinstance(metric, dict) and metric.get("kind") == "mean":
+            # Nothing recomputes these for a mean, so a reader could take a false one for a checked one.
+            found += [
+                f"{where}.{field} is only for a proportion" for field in ("successes", "interval") if field in metric
+            ]
         names.append(metric.get("name") if isinstance(metric, dict) else None)
     if not found and len(set(names)) != len(names):
         found.append("two metrics share a name")

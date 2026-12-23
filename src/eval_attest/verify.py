@@ -8,6 +8,7 @@ Nothing in the statement is read before the signature holds.
 from __future__ import annotations
 
 import difflib
+import functools
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -93,15 +94,10 @@ def _intervals(p: Mapping[str, Any]) -> str:
 def _dataset(p: Mapping[str, Any], ev: Evidence) -> str:
     want = p["dataset"]
     if ev.manifest is not None:
-        try:
-            files = ev.manifest["files"]
-            listed, size = manifest.root_of(files), sum(f["size"] for f in files)
-            {f["path"] for f in files}
-        except (KeyError, TypeError, ValueError):
-            raise _Failed("the manifest is not readable") from None
-        _same("the manifest's root", listed, want["merkleRoot"])
-        _same("the manifest's file count", len(files), want["fileCount"])
-        _same("the manifest's total size", size, want["totalBytes"])
+        manifest.check(ev.manifest)
+        _same("the manifest's root", ev.manifest["root"], want["merkleRoot"])
+        _same("the manifest's file count", ev.manifest["fileCount"], want["fileCount"])
+        _same("the manifest's total size", ev.manifest["totalBytes"], want["totalBytes"])
     if ev.dataset is None:
         raise _Skipped("no --dataset given")
     got = manifest.build(ev.dataset)
@@ -191,7 +187,9 @@ def _card(st: Mapping[str, Any], key_id: str, path: Path | None) -> str:
     if path is None:
         raise _Skipped("no --card given")
     # split, not splitlines: that also breaks on characters Markdown doesn't, which could hide a row.
-    want, got = card.render(st, key_id).split("\n"), path.read_text(encoding="utf-8").split("\n")
+    # Bytes, not read_text: that turns a lone carriage return into a new line, and a terminal does not.
+    published = path.read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+    want, got = card.render(st, key_id).split("\n"), published.split("\n")
     if got != want:
         changed = [d for d in difflib.ndiff(want, got) if d[0] == "+"] or ["a line is missing"]
         raise _Failed(f"the card differs from the attestation, first at: {changed[0].removeprefix('+ ')}")
@@ -221,12 +219,6 @@ def _run(name: str, check: Callable[[], str]) -> Check:
         return Check(name, FAIL, str(e))
 
 
-def _with_results(path: Path | None, check: Callable[[bytes], str]) -> str:
-    if path is None:
-        raise _Skipped("no --results given")
-    return check(path.read_bytes())
-
-
 def _parse(payload: bytes | None) -> Any:
     try:
         return canonical.loads(payload or b"")
@@ -238,12 +230,19 @@ def verify(envelope: Any, trusted: Ed25519PublicKey, evidence: Evidence) -> list
     checks, payload = _open(envelope, trusted)
     st = _parse(payload)
     p: Any = st["predicate"] if not statement.problems(st) else {}
+
+    @functools.cache  # both checks see the same bytes, and a pipe can only be read once
+    def results() -> bytes:
+        if evidence.results is None:
+            raise _Skipped("no --results given")
+        return evidence.results.read_bytes()
+
     todo: dict[str, Callable[[], str]] = {
         "statement": lambda: _statement(st),
         "intervals": lambda: _intervals(p),
         "dataset": lambda: _dataset(p, evidence),
-        "results": lambda: _with_results(evidence.results, lambda data: _results(st, data)),
-        "metrics": lambda: _with_results(evidence.results, lambda data: _metrics(p, data)),
+        "results": lambda: _results(st, results()),
+        "metrics": lambda: _metrics(p, results()),
         "config": lambda: _file_hash(p, "config", evidence.config),
         "prompt": lambda: _file_hash(p, "prompt", evidence.prompt),
         "model": lambda: _model(p, evidence.model_sha256),

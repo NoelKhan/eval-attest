@@ -28,6 +28,13 @@ def _json(path: Path) -> Any:
         raise UsageError(f"{path} is not valid JSON: {str(e)[:80]}") from None
 
 
+def _manifest(path: Path) -> dict[str, Any]:
+    listing = _json(path)
+    if not isinstance(listing, dict):  # null would otherwise count as "not given"
+        raise UsageError(f"{path} is not a manifest")
+    return listing
+
+
 def _parts(values: list[str] | None) -> dict[str, Path] | None:
     if not values:
         return None
@@ -36,19 +43,16 @@ def _parts(values: list[str] | None) -> dict[str, Path] | None:
         name, sep, path = value.partition("=")
         if not (name and sep and path):
             raise UsageError(f"--dataset needs name=path, got {value!r}")
+        if name in parts:
+            raise UsageError(f"--dataset {name}= was given twice")
         parts[name] = Path(path)
     return parts
-
-
-def _plain(text: str) -> str:
-    """Details can hold text from an unsigned file: no escape codes or extra lines on the terminal."""
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
 
 
 def _print_checks(checks: list[Check]) -> None:
     label = {"pass": "ok", "fail": "FAIL", "skip": "--", "claim": "says"}
     for c in checks:
-        print(f"{label[c.status]:<5} {c.name:<10} {_plain(c.detail)}")
+        print(f"{label[c.status]:<5} {c.name:<10} {card.plain(c.detail)}")
 
 
 def cmd_keygen(args: argparse.Namespace) -> int:
@@ -102,7 +106,7 @@ def cmd_card(args: argparse.Namespace) -> int:
 def cmd_verify(args: argparse.Namespace) -> int:
     evidence = Evidence(
         dataset=_parts(args.dataset),
-        manifest=_json(args.manifest) if args.manifest else None,
+        manifest=_manifest(args.manifest) if args.manifest else None,
         results=args.results,
         config=args.config,
         prompt=args.prompt,
@@ -187,5 +191,5 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except (ValueError, OSError) as e:
-        print(f"eval-attest: {_plain(str(e))}", file=sys.stderr)
+        print(f"eval-attest: {card.plain(str(e))}", file=sys.stderr)
         return 2

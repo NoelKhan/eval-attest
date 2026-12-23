@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -79,6 +80,15 @@ def root_of(files: Sequence[Mapping[str, Any]]) -> str:
     return merkle_root([hashlib.sha256(b"\x00" + canonical.dumps(dict(f))).digest() for f in files]).hex()
 
 
+def _summary(files: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    return {
+        "algorithm": ALGORITHM,
+        "root": root_of(files),
+        "fileCount": len(files),
+        "totalBytes": sum(f["size"] for f in files),
+    }
+
+
 def build(parts: Mapping[str, Path]) -> dict[str, Any]:
     files = []
     for name, root in parts.items():
@@ -88,13 +98,30 @@ def build(parts: Mapping[str, Path]) -> dict[str, Any]:
             digest, size = _hash_file(path)
             files.append({"path": rel, "sha256": digest, "size": size})
     files.sort(key=lambda f: f["path"].encode())
-    return {
-        "algorithm": ALGORITHM,
-        "root": root_of(files),
-        "fileCount": len(files),
-        "totalBytes": sum(f["size"] for f in files),
-        "files": files,
-    }
+    return {**_summary(files), "files": files}
+
+
+def _is_entry(f: Any) -> bool:
+    return (
+        isinstance(f, dict)
+        and isinstance(f.get("path"), str)
+        and isinstance(f.get("sha256"), str)
+        and re.fullmatch("[0-9a-f]{64}", f["sha256"]) is not None
+        and type(f.get("size")) is int
+        and f["size"] >= 0
+    )
+
+
+def check(listing: Mapping[str, Any]) -> None:
+    """Refuse a manifest that `build` could not have written, or whose summary disagrees with its files."""
+    files = listing.get("files")
+    if not isinstance(files, list) or not files or not all(_is_entry(f) for f in files):
+        raise ManifestError("the manifest is not readable")
+    if len({f["path"] for f in files}) != len(files):
+        raise ManifestError("the manifest is not readable: it lists a file twice")
+    for field, value in _summary(files).items():
+        if listing.get(field) != value:
+            raise ManifestError(f"the manifest's {field} is {listing.get(field)}, but its files give {value}")
 
 
 def diff(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:

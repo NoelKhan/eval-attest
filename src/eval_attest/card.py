@@ -25,9 +25,14 @@ The intervals cover sampling error only, and assume the items are independent.
 """
 
 
+def plain(text: str) -> str:
+    """Text that can't write escape codes or extra lines to a terminal."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+
+
 def _text(value: Any) -> str:
-    """One line of plain text: no new lines, HTML, tables or links from the statement."""
-    flat = " ".join(str(value).split())
+    """One line of plain text: no new lines, control codes, HTML, tables or links from the statement."""
+    flat = plain(" ".join(str(value).split()))
     return re.sub(r"([\\`*_\[\]<>|#])", r"\\\1", flat).replace("\\<", "&lt;").replace("\\>", "&gt;")
 
 
